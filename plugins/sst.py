@@ -2,37 +2,67 @@
 
 Two backends are provided:
 - ``transcribe_continuously``: SpeechRecognition + Google's web API. Simple,
-  but has network round-trip latency and only returns text after each pause.
-- ``transcribe_continuously_offline``: SpeechRecognition for silence
-  detection + faster-whisper for local transcription. No network calls, so
-  no round-trip latency — just the local inference time per phrase, which
-  is small for short clips on a small/int8 model. Requires
-  ``pip install faster-whisper``.
+  but has network round-trip latency and only returns text after each pause,
+  and its "is this speech" gate is just a volume threshold.
+- ``transcribe_continuously_offline`` (recommended): Silero VAD, a small
+  neural model trained to recognize human speech, decides what counts as
+  speech instead of raw volume — this is what stops faint/background noise
+  from being picked up. faster-whisper then transcribes locally, and
+  low-confidence results are dropped to cut down on hallucinated text.
+  Requires ``pip install faster-whisper silero-vad sounddevice``.
 """
 
 from __future__ import annotations
 
 import os
+import queue
+import threading
 from contextlib import contextmanager
 from typing import Callable
 
 import speech_recognition as sr
 
-# --- Sensitivity settings — tune these if it's picking up faint background
-# noise as speech ---
+# --- Sensitivity settings ---
+
+# Used by transcribe_continuously_offline (Silero VAD).
+# How confident Silero VAD must be that a chunk contains speech, 0-1. Raise
+# this (e.g. 0.6-0.8) if faint background noise still triggers detection;
+# lower it (e.g. 0.2-0.3) if quiet speech is being missed.
+VAD_THRESHOLD: float = 0.2
+# Seconds of trailing silence that mark the end of a phrase.
+PAUSE_THRESHOLD: float = 0.5
+# Minimum speech duration to bother transcribing — filters out short blips
+# (coughs, taps, clicks) that aren't real speech.
+MIN_SPEECH_DURATION_S: float = 0.1
+# Reject whisper segments whose "no speech" confidence is above this — cuts
+# down on hallucinated text (e.g. "thank you", "bye") on residual noise.
+MAX_NO_SPEECH_PROB: float = 0.8
+
+# Used by transcribe_continuously (Google, volume-threshold based).
 # Minimum audio energy to treat as speech. Raise this (e.g. 500, 1000...) to
 # require louder sound. Set to None to auto-calibrate once from ambient
 # noise at startup instead of using a fixed value.
 ENERGY_THRESHOLD: int | None = 300
 # If True, the threshold keeps auto-adjusting while listening — it can drift
 # back down during quiet stretches and start picking up faint sounds again.
-# Leave False for a stable, predictable threshold.
 DYNAMIC_ENERGY_THRESHOLD: bool = False
-# Seconds of silence that mark the end of a phrase.
-PAUSE_THRESHOLD: float = 0.5
-# Max seconds captured per phrase.
+# Max seconds captured per phrase (Google backend only).
 PHRASE_TIME_LIMIT: float | None = 5
 
+
+
+def preload_sst_models(model_size: str = "small.en", device: str = "cpu", compute_type: str = "int8") -> None:
+    """Pre-loads the heavy AI models into RAM at startup so they don't delay the first transcription."""
+    global _whisper_model, _vad_model
+    print("  -> [System] Pre-loading Speech-to-Text models into RAM...")
+    from faster_whisper import WhisperModel
+    from silero_vad import load_silero_vad
+
+    if _whisper_model is None:
+        _whisper_model = WhisperModel(model_size, device=device, compute_type=compute_type)
+    if _vad_model is None:
+        _vad_model = load_silero_vad(onnx=True)
+    print("  -> [System] Speech-to-Text models are ready!")
 
 @contextmanager
 def _suppress_alsa_errors():
@@ -54,24 +84,17 @@ def transcribe_continuously(
     device_index: int | None = None,
     phrase_time_limit: float | None = PHRASE_TIME_LIMIT,
     energy_threshold: int | None = ENERGY_THRESHOLD,
-    pause_threshold: float = PAUSE_THRESHOLD,
+    pause_threshold: float = 0.5,
 ) -> Callable[..., None]:
     """Continuously listen on a background thread and transcribe speech.
 
     ``on_transcript`` is called with each recognized phrase as soon as it's
     available. Uses Google's free web API by default (requires internet);
     swap the ``recognize_google`` call below for ``recognize_sphinx`` if you
-    need fully offline recognition (``pip install pocketsphinx``), matching
-    the offline nature of the pyttsx3 module.
+    need fully offline recognition (``pip install pocketsphinx``).
 
-    ``phrase_time_limit`` and ``pause_threshold`` (seconds of silence before
-    a phrase is considered done) are the main latency knobs — lower them for
-    faster turnaround at the cost of possibly cutting off long sentences.
-    Even tuned, this backend still pays a network round-trip per phrase; use
-    ``transcribe_continuously_offline`` below if that's still too slow.
-
-    See the ``ENERGY_THRESHOLD`` / ``DYNAMIC_ENERGY_THRESHOLD`` globals at
-    the top of this file if faint background noise is being picked up.
+    This backend gates on raw volume, so it's the more noise-prone option —
+    prefer ``transcribe_continuously_offline`` if that's a problem for you.
 
     Returns a ``stop()`` function — call it to end transcription.
     """
@@ -104,68 +127,115 @@ def transcribe_continuously(
         )
     return stop_listening
 
+# Global variables to cache models so they don't reload every time you speak
+_whisper_model = None
+_vad_model = None
 
 def transcribe_continuously_offline(
     on_transcript: Callable[[str], None],
     device_index: int | None = None,
-    phrase_time_limit: float | None = PHRASE_TIME_LIMIT,
-    energy_threshold: int | None = ENERGY_THRESHOLD,
-    pause_threshold: float = PAUSE_THRESHOLD,
-    model_size: str = "base.en",
+    model_size: str = "small.en",
     device: str = "cpu",
     compute_type: str = "int8",
-) -> Callable[..., None]:
-    """Continuously listen and transcribe locally with faster-whisper.
-
-    Silence detection (deciding when a phrase is "done") is still handled
-    by SpeechRecognition, same as ``transcribe_continuously`` above — but
-    each captured phrase is transcribed locally instead of sent to Google,
-    removing network latency entirely.
-
-    ``model_size`` trades speed for accuracy: "tiny.en" is fastest,
-    "base.en" is a good default, "small.en" is more accurate but slower.
-    If you have an NVIDIA GPU, pass ``device="cuda", compute_type="float16"``
-    for a large additional speedup.
-
-    See the ``ENERGY_THRESHOLD`` / ``DYNAMIC_ENERGY_THRESHOLD`` globals at
-    the top of this file if faint background noise is being picked up.
-
-    Requires: pip install faster-whisper
-    """
+    sample_rate: int = 16000,
+) -> Callable[[], None]:
+    global _whisper_model, _vad_model
+    
+    import numpy as np
+    import sounddevice as sd
     from faster_whisper import WhisperModel
+    from silero_vad import VADIterator, load_silero_vad
 
-    model = WhisperModel(model_size, device=device, compute_type=compute_type)
+    if sample_rate not in (8000, 16000):
+        raise ValueError("Silero VAD only supports 8000 or 16000 Hz")
+    frame_size = 512 if sample_rate == 16000 else 256
 
-    recognizer = sr.Recognizer()
-    recognizer.pause_threshold = pause_threshold
-    recognizer.dynamic_energy_threshold = DYNAMIC_ENERGY_THRESHOLD
+    if _whisper_model is None:
+        print("  -> [SST] Loading Whisper model into RAM (this takes a moment)...")
+        _whisper_model = WhisperModel(model_size, device=device, compute_type=compute_type)
+    if _vad_model is None:
+        print("  -> [SST] Loading VAD model into RAM...")
+        _vad_model = load_silero_vad(onnx=True)
+        
+    vad_iterator = VADIterator(
+        _vad_model,
+        threshold=VAD_THRESHOLD,
+        sampling_rate=sample_rate,
+        min_silence_duration_ms=int(PAUSE_THRESHOLD * 1000),
+    )
 
-    with _suppress_alsa_errors():
-        microphone = sr.Microphone(device_index=device_index)
+    audio_queue: "queue.Queue[np.ndarray]" = queue.Queue()
+    stop_event = threading.Event()
 
-        with microphone as source:
-            if energy_threshold is not None:
-                recognizer.energy_threshold = energy_threshold
-            else:
-                recognizer.adjust_for_ambient_noise(source)
+    def _audio_callback(indata, frames, time_info, status) -> None:
+        audio_queue.put(indata[:, 0].copy())
 
-    def _callback(recognizer: sr.Recognizer, audio: sr.AudioData) -> None:
-        import numpy as np
-
-        raw = audio.get_raw_data(convert_rate=16000, convert_width=2)
-        samples = np.frombuffer(raw, dtype="int16").astype("float32") / 32768.0
-
-        segments, _ = model.transcribe(samples, language="en")
-        text = "".join(segment.text for segment in segments).strip()
+    def _transcribe(samples: "np.ndarray") -> None:
+        if len(samples) / sample_rate < MIN_SPEECH_DURATION_S:
+            return
+        segments, _ = _whisper_model.transcribe(
+            samples, language="en", vad_filter=True
+        )
+        text_parts = [
+            segment.text
+            for segment in segments
+            if segment.no_speech_prob <= MAX_NO_SPEECH_PROB
+        ]
+        text = "".join(text_parts).strip()
         if text:
             on_transcript(text)
 
-    with _suppress_alsa_errors():
-        stop_listening = recognizer.listen_in_background(
-            microphone, _callback, phrase_time_limit=phrase_time_limit
-        )
-    return stop_listening
+    def _worker() -> None:
+        in_speech = False
+        speech_chunks: list["np.ndarray"] = []
 
+        try:
+            with _suppress_alsa_errors():
+                stream = sd.InputStream(
+                    samplerate=sample_rate,
+                    channels=1,
+                    dtype="float32",
+                    blocksize=frame_size,
+                    device=device_index,
+                    callback=_audio_callback,
+                )
+                stream.start()
+        except Exception as e:
+            print(f"\n[FATAL MIC ERROR - SST] OS refused to open microphone: {e}\n")
+            return
+
+        try:
+            while not stop_event.is_set():
+                try:
+                    chunk = audio_queue.get(timeout=0.5)
+                except queue.Empty:
+                    continue
+                if len(chunk) != frame_size:
+                    continue
+
+                event = vad_iterator(chunk, return_seconds=False)
+                if event and "start" in event:
+                    in_speech = True
+                if in_speech:
+                    speech_chunks.append(chunk)
+                if event and "end" in event:
+                    in_speech = False
+                    if speech_chunks:
+                        _transcribe(np.concatenate(speech_chunks))
+                        speech_chunks = []
+        finally:
+            stream.stop()
+            stream.close()
+            vad_iterator.reset_states()
+
+    thread = threading.Thread(target=_worker, daemon=True)
+    thread.start()
+
+    def stop() -> None:
+        stop_event.set()
+        thread.join(timeout=3)
+
+    return stop
 
 def list_microphones() -> list[dict]:
     """Return available input devices with their indices and names."""
@@ -187,5 +257,5 @@ if __name__ == "__main__":
         while True:
             time.sleep(0.2)
     except KeyboardInterrupt:
-        stop(wait_for_stop=False)
+        stop()
         print("Stopped.")

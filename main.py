@@ -1,4 +1,8 @@
-from plugins import tts
+from plugins.voiceassistant import run
 
+def handle_command(text: str) -> None:
+    print(f"Got: {text}")
+    if "hello" in text.lower():
+        print("AS")
 
-tts.text_to_speech("Hello")
+run(on_command=handle_command)
