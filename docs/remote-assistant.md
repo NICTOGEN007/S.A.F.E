@@ -132,6 +132,17 @@ set `[client.wake_word] provider = "keyboard"` and press Enter to talk.
 
 ## Faster and interruptible replies
 
+- **Transcribed while you talk:** once you start speaking, the Pi sends your
+  voice in small pieces instead of one recording at the end. With
+  `[stt] provider = "deepgram"`, the server passes it straight on to
+  Deepgram's live transcription, so the text is ready moments after you stop.
+  - If the live connection fails, it falls back to transcribing the whole
+    recording, so nothing is lost.
+  - Other speech-to-text providers still work: the server collects the pieces
+    and transcribes them when you stop.
+  - Turn it off with `[client] stream_audio = false`.
+  - Deepgram charges more per minute for live audio (see
+    `[budget.prices.stt]`).
 - **Sentence by sentence:** the Pi starts speaking as soon as the first
   sentence of the answer is written, while the rest is still being generated
   and turned into speech.
@@ -186,7 +197,5 @@ reached. See [search-and-budget.md](search-and-budget.md).
 
 ## Possible next steps
 
-- Streaming speech-to-text, so transcription happens while you're still
-  talking.
 - Implementing more of the placeholder providers (Gemini, WhatsApp,
   ElevenLabs, ...).

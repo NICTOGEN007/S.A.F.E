@@ -170,8 +170,10 @@ class Budget:
         await self._add({"llm": llm, "search": search})
 
     async def record_stt(self, provider: str, wav: bytes) -> None:
-        minutes = wav_seconds(wav) / 60
-        await self._add({"stt": self._per_unit(self.prices.stt, provider, "speech-to-text", minutes)})
+        await self.record_stt_seconds(provider, wav_seconds(wav))
+
+    async def record_stt_seconds(self, provider: str, seconds: float) -> None:
+        await self._add({"stt": self._per_unit(self.prices.stt, provider, "speech-to-text", seconds / 60)})
 
     async def record_tts(self, provider: str, text: str) -> None:
         await self._add({"tts": self._per_unit(self.prices.tts, provider, "text-to-speech", len(text) / 1000)})

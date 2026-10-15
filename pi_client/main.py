@@ -10,6 +10,7 @@ Run from the repo root:  python -m pi_client.main
 
 from __future__ import annotations
 
+import inspect
 import queue
 import threading
 import time
@@ -96,16 +97,37 @@ class VoiceClient:
         """Record one command and play the answer. Returns True if the user
         interrupted the answer with the wake word (start a new turn now)."""
         player = self.parts.player
+        recorder = self.parts.recorder
         player.play_cue("listening")
         print("[Client] Listening for your command...")
-        wav = self.parts.recorder.record()
+
+        # Stream audio to the server while recording, if the recorder can.
+        stream = self.settings.stream_audio and "on_audio" in inspect.signature(recorder.record).parameters
+        streamed = {"started": False, "ok": True}
+
+        def on_audio(pcm: bytes) -> None:
+            if not streamed["started"]:
+                self._drain_inbox()
+                rate = getattr(recorder, "sample_rate", 16000)
+                streamed["started"] = True
+                streamed["ok"] = self.conn.send_event({"type": "audio_start", "sample_rate": rate})
+            if streamed["ok"]:
+                streamed["ok"] = self.conn.send_audio(pcm)
+
+        wav = recorder.record(on_audio=on_audio) if stream else recorder.record()
         if wav is None:
+            if streamed["started"]:
+                self.conn.send_event({"type": "audio_abort"})
             print("[Client] No speech heard.")
             return False
         player.play_cue("done")
 
-        self._drain_inbox()
-        if not self.conn.send_audio(wav):
+        if streamed["started"]:
+            sent = streamed["ok"] and self.conn.send_event({"type": "audio_end"})
+        else:
+            self._drain_inbox()
+            sent = self.conn.send_audio(wav)
+        if not sent:
             print("[Client] Not connected to the server.")
             self.parts.fallback_voice.speak("I can't reach the server right now.")
             return False

@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import io
 import logging
 import re
+import wave
 from typing import Awaitable, Callable
 
 from server.devices import Device
@@ -21,6 +23,17 @@ log = logging.getLogger(__name__)
 # End of a sentence: . ! ? (or …), optionally followed by closing quotes or
 # brackets, then whitespace. "3.5" and "e.g.x" don't match.
 _SENTENCE_END = re.compile(r"[.!?…]+[\"'”’)\]]*\s+|\n+")
+
+
+def pcm_to_wav(pcm: bytes, sample_rate: int) -> bytes:
+    """Wrap raw 16-bit mono PCM in a WAV header."""
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sample_rate)
+        w.writeframes(pcm)
+    return buf.getvalue()
 
 
 class SentenceSplitter:

@@ -22,6 +22,8 @@ class ClientSettings:
     reply_timeout_s: float = 45.0
     # Say the wake word while it's talking to cut it off and ask something new.
     interrupt_with_wake_word: bool = True
+    # Send audio while you talk, so it's transcribed by the time you stop.
+    stream_audio: bool = True
 
     @classmethod
     def from_config(cls, config: dict[str, Any]) -> "ClientSettings":
@@ -36,6 +38,7 @@ class ClientSettings:
             token=require_env(client.get("token_env", "ASSISTANT_TOKEN"), "device token"),
             reply_timeout_s=float(client.get("reply_timeout_s", 45)),
             interrupt_with_wake_word=bool(client.get("interrupt_with_wake_word", True)),
+            stream_audio=bool(client.get("stream_audio", True)),
         )
 
 

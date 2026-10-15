@@ -46,6 +46,9 @@ class ServerConnection:
     def send_text(self, text: str) -> bool:
         return self._send(json.dumps({"type": "text", "text": text}))
 
+    def send_event(self, event: dict) -> bool:
+        return self._send(json.dumps(event))
+
     def send_cancel(self) -> bool:
         """Ask the server to stop the reply in progress."""
         return self._send(json.dumps({"type": "cancel"}))

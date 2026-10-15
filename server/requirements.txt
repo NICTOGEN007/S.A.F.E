@@ -2,6 +2,7 @@
 fastapi>=0.115
 uvicorn[standard]>=0.30
 httpx>=0.27
+websockets>=14  # live speech-to-text (Deepgram streaming)
 python-dotenv>=1.0
 tomli>=2.0; python_version < "3.11"
 # AI model: claude

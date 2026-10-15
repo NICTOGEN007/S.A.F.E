@@ -105,7 +105,7 @@ cache_read = 0.20
 cache_write = 5.00
 
 [budget.prices.stt]       # per minute of audio
-deepgram = 0.0043
+deepgram = 0.0077   # live (streamed) audio; about 0.0043 if [client] stream_audio = false
 
 [budget.prices.tts]       # per 1,000 characters
 piper = 0.0
@@ -126,7 +126,7 @@ builtin = 0.01
 
 | Step | Rough cost |
 |---|---|
-| Speech-to-text (5 s, Deepgram) | $0.0004 |
+| Speech-to-text (5 s, Deepgram live) | $0.0006 |
 | AI: about 3,000 input tokens (instructions, facts, today's chat) and 60 output tokens | about $0.013 |
 | Text-to-speech (Piper, on your VPS) | free ($0.002 with OpenAI's voice) |
 | A web search, when needed | $0.01, plus about $0.02 for reading the results |

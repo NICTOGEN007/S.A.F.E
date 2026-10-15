@@ -3,8 +3,15 @@
 Protocol (one WebSocket per device, ``Authorization: Bearer <ASSISTANT_TOKEN>``):
 
 Client -> server
-  binary frame                         a WAV recording of one utterance
+  binary frame                         a WAV recording of one utterance (or,
+                                       inside audio_start/audio_end, a chunk)
   {"type": "text", "text": "..."}      a typed request (for testing without a mic)
+  {"type": "audio_start", "sample_rate": 16000}
+                                       the user started talking: binary frames
+                                       that follow are raw 16-bit mono PCM
+                                       chunks, streamed while they talk...
+  {"type": "audio_end"}                ...until this (they stopped), or
+  {"type": "audio_abort"}              (it wasn't speech after all: drop it)
   {"type": "cancel"}                   stop the reply in progress (the user
                                        interrupted); answered with "cancelled"
 
@@ -51,7 +58,7 @@ from server.devices import Device, DeviceHub
 from server.memory.store import MemoryStore
 from server.reminders import ReminderScheduler
 from server.settings import ServerSettings, build_budget, build_memory
-from server.speech_stream import ReplySpeaker
+from server.speech_stream import ReplySpeaker, pcm_to_wav
 
 log = logging.getLogger(__name__)
 
@@ -162,6 +169,13 @@ def create_app(
             await device.send_spoken("reply", message, None)
         return message is not None
 
+    async def respond(device: Device, text: str) -> None:
+        if not text:
+            await device.send_json({"type": "empty"})
+            return
+        await device.send_json({"type": "transcript", "text": text})
+        await answer(device, text)
+
     async def handle_audio(device: Device, wav: bytes) -> None:
         if len(wav) > settings.max_audio_bytes:
             await device.send_json({"type": "error", "message": "Recording is too long."})
@@ -175,11 +189,53 @@ def create_app(
             await device.send_json({"type": "error", "message": "Speech-to-text failed."})
             return
         await record("stt", stt_name, wav)
-        if not text:
-            await device.send_json({"type": "empty"})
+        await respond(device, text)
+
+    async def handle_stream(device: Device, audio: asyncio.Queue, sample_rate: int) -> None:
+        """Audio streamed while the user talks (raw 16-bit PCM chunks, then
+        None). A provider with transcribe_stream transcribes it live;
+        otherwise the chunks are collected and transcribed at the end."""
+        if await refuse_if_over_budget(device):
             return
-        await device.send_json({"type": "transcript", "text": text})
-        await answer(device, text)
+        received: list[bytes] = []
+        ended = False
+
+        async def chunks():
+            nonlocal ended
+            while not ended:
+                chunk = await audio.get()
+                if chunk is None:
+                    ended = True
+                    return
+                received.append(chunk)
+                yield chunk
+
+        async def transcribe_rest() -> str:
+            async for _ in chunks():  # the rest of the recording, if any
+                pass
+            return await stt.transcribe(pcm_to_wav(b"".join(received), sample_rate))
+
+        try:
+            if hasattr(stt, "transcribe_stream"):
+                try:
+                    text = await stt.transcribe_stream(chunks(), sample_rate)
+                except Exception:
+                    # e.g. the live connection failed: fall back to the whole recording.
+                    log.warning("Live speech-to-text failed; transcribing the recording instead", exc_info=True)
+                    text = await transcribe_rest()
+            else:
+                text = await transcribe_rest()
+        except Exception:
+            log.exception("Speech-to-text failed")
+            await device.send_json({"type": "error", "message": "Speech-to-text failed."})
+            return
+        if budget is not None:
+            seconds = sum(map(len, received)) / (2 * sample_rate)
+            try:
+                await budget.record_stt_seconds(stt_name, seconds)
+            except Exception:
+                log.exception("Could not record spending")
+        await respond(device, text)
 
     async def handle_text(device: Device, text: str) -> None:
         if not text:
@@ -210,6 +266,11 @@ def create_app(
 
         await websocket.accept()
         device = Device(websocket)
+        # Audio being streamed while the user talks: chunks go to this queue.
+        stream: asyncio.Queue | None = None
+        stream_bytes = 0
+        # After an over-long stream: ignore its remaining chunks.
+        discarding = False
         hub.add(device)
         log.info("Device connected")
         # The request being answered. It runs as a task so this loop keeps
@@ -235,7 +296,16 @@ def create_app(
                 if frame["type"] == "websocket.disconnect":
                     break
                 if frame.get("bytes") is not None:
-                    await start(handle_audio(device, frame["bytes"]))
+                    if stream is not None:
+                        stream_bytes += len(frame["bytes"])
+                        if stream_bytes > settings.max_audio_bytes:
+                            stream, discarding = None, True
+                            await stop_current()
+                            await device.send_json({"type": "error", "message": "Recording is too long."})
+                        else:
+                            stream.put_nowait(frame["bytes"])
+                    elif not discarding:
+                        await start(handle_audio(device, frame["bytes"]))
                     continue
                 if frame.get("text") is None:
                     continue
@@ -245,9 +315,28 @@ def create_app(
                     await device.send_json({"type": "error", "message": "Invalid JSON."})
                     continue
                 kind = message.get("type") if isinstance(message, dict) else None
-                if kind == "text":
+                if kind == "audio_start":
+                    try:
+                        sample_rate = int(message.get("sample_rate", 16000))
+                    except (TypeError, ValueError):
+                        sample_rate = 0
+                    if not 8000 <= sample_rate <= 48000:
+                        await device.send_json({"type": "error", "message": "Unsupported sample rate."})
+                        continue
+                    stream, stream_bytes, discarding = asyncio.Queue(), 0, False
+                    await start(handle_stream(device, stream, sample_rate))
+                elif kind == "audio_end":
+                    if stream is not None:
+                        stream.put_nowait(None)
+                    stream, discarding = None, False
+                elif kind == "audio_abort":  # the Pi heard no real speech after all
+                    if stream is not None:
+                        await stop_current()
+                    stream, discarding = None, False
+                elif kind == "text":
                     await start(handle_text(device, str(message.get("text", "")).strip()))
                 elif kind == "cancel":
+                    stream = None
                     await stop_current()
                     # Everything from the cancelled reply was sent before this.
                     await device.send_json({"type": "cancelled"})

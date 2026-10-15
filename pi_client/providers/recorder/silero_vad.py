@@ -8,13 +8,16 @@ import time
 
 import numpy as np
 
-from pi_client.providers.recorder.wav import to_wav_bytes
+from pi_client.providers.recorder.base import OnAudio
+from pi_client.providers.recorder.wav import to_pcm16, to_wav_bytes
 
 SAMPLE_RATE = 16000
 FRAME_SIZE = 512  # Silero VAD frame size at 16 kHz
 
 
 class SileroVADRecorder:
+    sample_rate = SAMPLE_RATE
+
     def __init__(
         self,
         listen_timeout_s: float = 8.0,
@@ -37,7 +40,7 @@ class SileroVADRecorder:
         self._device = device
         self._model = load_silero_vad(onnx=True)
 
-    def record(self) -> bytes | None:
+    def record(self, on_audio: OnAudio | None = None) -> bytes | None:
         import sounddevice as sd
         from silero_vad import VADIterator
 
@@ -89,8 +92,12 @@ class SileroVADRecorder:
                     in_speech = True
                     speech_started = now
                     speech.extend(pre_roll)
+                    if on_audio and pre_roll:
+                        on_audio(to_pcm16(np.concatenate(pre_roll)))
                 if in_speech:
                     speech.append(chunk)
+                    if on_audio:
+                        on_audio(to_pcm16(chunk))
                     if event and "end" in event:
                         break
                 else:

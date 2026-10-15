@@ -110,12 +110,12 @@ Each folder's `base.py` is the authoritative definition.
 | Component | Method(s) | Contract |
 |---|---|---|
 | AI model | `async generate(system, messages, tools=(), run_tool=None, on_text=None) -> LLMReply` | `messages` alternate user/assistant `{"role", "content"}`; for each tool call the model makes, `await run_tool(name, args)` and send the result back, until it answers; return `LLMReply(text)` or `LLMReply("", refused=True)`; raise on failure; optionally `await on_text(piece)` as the answer is written so the Pi can start speaking early |
-| Speech-to-text | `async transcribe(wav_bytes) -> str` | 16 kHz mono WAV in; `""` if nothing was said |
+| Speech-to-text | `async transcribe(wav_bytes) -> str`; optional `async transcribe_stream(chunks, sample_rate) -> str` | 16 kHz mono WAV in; `""` if nothing was said. `transcribe_stream` gets raw 16-bit PCM chunks while the user talks (live transcription); without it, streamed audio is collected and passed to `transcribe` |
 | Text-to-speech | `async synthesize(text) -> bytes \| None` | WAV bytes, or `None` to let the Pi speak offline |
 | Notifications | `async send(text) -> None` | raise on failure |
 | Web search | `async search(query, max_results) -> list[SearchResult]` | best first; raise on failure |
 | Wake word | `start(on_detected)`, `stop()` | `start` returns at once and listens in the background; `stop` releases the mic and is safe to call twice |
-| Recorder | `record() -> bytes \| None` | blocks; WAV bytes, or `None` if nothing was said |
+| Recorder | `record() -> bytes \| None`; optional `on_audio` parameter | blocks; WAV bytes, or `None` if nothing was said. A recorder that accepts `on_audio` calls it with raw 16-bit PCM pieces (at its `sample_rate`) from the moment speech starts, so they can be streamed |
 | Speaker | `play_wav(wav)`, `play_cue(name)`, `stop()` | cue names: `listening`, `done`, `error`; `stop()` is called from another thread to cut playback off when you interrupt |
 | Offline voice | `speak(text)` | must not raise |
 
