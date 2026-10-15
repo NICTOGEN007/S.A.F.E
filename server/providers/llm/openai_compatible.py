@@ -23,6 +23,26 @@ import httpx
 from server.providers.llm.base import LLMReply, LLMRequestError, OnText, RunTool, TokenUsage, ToolSpec
 
 
+
+def _error_text(error) -> str:
+    return str(error.get("message", error)) if isinstance(error, dict) else str(error)
+
+
+def _raise_for_status(response: httpx.Response) -> None:
+    """Like raise_for_status, but keeps the server's explanation (e.g. Ollama's
+    "model not found"), which is usually the useful part."""
+    if not response.is_error:
+        return
+    try:
+        data = response.json()
+        detail = _error_text(data.get("error") or response.text) if isinstance(data, dict) else response.text
+    except ValueError:
+        detail = response.text
+    raise httpx.HTTPStatusError(
+        f"{response.status_code} from {response.request.url}: {detail.strip()[:500]}",
+        request=response.request, response=response,
+    )
+
 class OpenAICompatibleLLM:
     def __init__(
         self,
@@ -68,7 +88,7 @@ class OpenAICompatibleLLM:
         if on_text is not None and self._stream:
             return await self._complete_streamed(body, usage, on_text)
         response = await self._http.post(self._url, json=body, headers=self._headers(), timeout=self._timeout)
-        response.raise_for_status()
+        _raise_for_status(response)
         data = response.json()
         usage.append(self._usage(data))
         return data["choices"][0]
@@ -85,7 +105,7 @@ class OpenAICompatibleLLM:
                                      timeout=self._timeout) as response:
             if response.is_error:
                 await response.aread()
-                response.raise_for_status()
+                _raise_for_status(response)
             async for line in response.aiter_lines():
                 if not line.startswith("data:"):
                     continue
@@ -93,6 +113,8 @@ class OpenAICompatibleLLM:
                 if payload == "[DONE]":
                     break
                 data = json.loads(payload)
+                if data.get("error"):  # e.g. Ollama failing partway through
+                    raise RuntimeError(f"The AI model reported an error: {_error_text(data['error'])}")
                 model = data.get("model") or model
                 if data.get("usage"):
                     last_usage = data

@@ -484,3 +484,33 @@ async def test_streaming_can_be_disabled_per_provider():
         llm = LLM.create("ollama", {"stream": False}, http=http)
         result, pieces = await collect(Agent(llm, settings()), "hi")
     assert result == "Whole." and pieces == ["Whole."]
+
+
+@pytest.mark.parametrize("stream", [True, False])
+async def test_ollama_errors_keep_the_explanation(stream):
+    import httpx
+
+    def handler(request):
+        return httpx.Response(404, json={"error": {"message": 'model "qwen2.5:7b" not found, try pulling it first'}})
+
+    async def on_text(piece):
+        pass
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        llm = LLM.create("ollama", {"stream": stream}, http=http)
+        with pytest.raises(Exception, match="not found, try pulling it first"):
+            await llm.generate("S", [{"role": "user", "content": "x"}], on_text=on_text)
+
+
+async def test_ollama_error_partway_through_a_stream():
+    import httpx
+
+    body = b'data: {"error": {"message": "out of memory"}}\n\n'
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, content=body))) as http:
+        llm = LLM.create("ollama", {}, http=http)
+
+        async def on_text(piece):
+            pass
+
+        with pytest.raises(Exception, match="out of memory"):
+            await llm.generate("S", [{"role": "user", "content": "x"}], on_text=on_text)

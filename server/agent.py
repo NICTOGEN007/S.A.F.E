@@ -111,6 +111,7 @@ class Agent:
             if result.refused:
                 return await finish(FALLBACK_REPLY)
             if not result.text:
+                log.warning("The AI model returned an empty answer")
                 return await finish(ERROR_REPLY)
             if not spoken:  # the provider didn't stream: speak the whole answer now
                 await say(result.text)
