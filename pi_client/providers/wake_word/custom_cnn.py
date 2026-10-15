@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Callable
+
+from core.registry import ConfigError
 
 
 class CustomCNNWakeWord:
@@ -13,6 +16,12 @@ class CustomCNNWakeWord:
         cooldown_s: float = 1.5,
         device: int | None = None,
     ) -> None:
+        if not Path(model_path).exists():
+            raise ConfigError(
+                f"Wake word model {model_path!r} not found. Train it first (see README: "
+                "python plugins/wake_word.py record positive 25, record negative 50, train), "
+                'or set [client.wake_word] provider = "keyboard" to press Enter instead.'
+            )
         self._options = dict(model_path=model_path, threshold=threshold, cooldown_s=cooldown_s, device_index=device)
         self._stop: Callable[[], None] | None = None
 

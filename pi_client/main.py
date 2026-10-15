@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import inspect
 import queue
+import sys
 import threading
 import time
 
 from core.config import load_config
+from core.registry import ConfigError
 from pi_client.connection import ServerConnection
 from pi_client.reply_player import ReplyPlayer
 from pi_client.settings import ClientComponents, ClientSettings, build_client_components
@@ -224,10 +226,13 @@ class VoiceClient:
 
 
 def main() -> None:
-    config = load_config()
-    settings = ClientSettings.from_config(config)
-    print("[Client] Loading components...")
-    parts = build_client_components(config)
+    try:
+        config = load_config()
+        settings = ClientSettings.from_config(config)
+        print("[Client] Loading components...")
+        parts = build_client_components(config)
+    except ConfigError as exc:
+        sys.exit(f"[Client] {exc}")
     conn = ServerConnection(settings.server_url, settings.token)
     conn.start()
     VoiceClient(settings, parts, conn).run()

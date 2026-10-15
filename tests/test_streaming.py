@@ -514,3 +514,11 @@ async def test_ollama_error_partway_through_a_stream():
 
         with pytest.raises(Exception, match="out of memory"):
             await llm.generate("S", [{"role": "user", "content": "x"}], on_text=on_text)
+
+
+def test_missing_wake_word_model_says_what_to_do(tmp_path):
+    from core.registry import ConfigError
+    from pi_client.providers.wake_word.custom_cnn import CustomCNNWakeWord
+
+    with pytest.raises(ConfigError, match="keyboard"):
+        CustomCNNWakeWord(model_path=str(tmp_path / "missing.pt"))
