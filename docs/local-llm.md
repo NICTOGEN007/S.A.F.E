@@ -73,6 +73,14 @@ python -m tools.text_client "what's my favourite colour?"
 The timings show how quickly the first sentence arrives. On a GPU expect
 well under a second; on a CPU, a few seconds.
 
+## Starting everything
+
+On a single machine, `./start.sh` starts the server in the background and the
+voice client in the terminal; Ctrl+C stops both. `./start.sh --check` runs
+the setup check first, `--text` lets you type instead of talking, and
+`--server` starts only the server. The server's log is in
+`data/logs/server.log`.
+
 ## Web search
 
 Claude's built-in search doesn't work with local models, so the default is
