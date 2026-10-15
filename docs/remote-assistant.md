@@ -26,7 +26,9 @@ word, ...) from `secure.config`. See [providers.md](providers.md). Secrets go in
 | `secure.config` | Chooses every provider and its options |
 | `core/` | Config loader and the provider registry |
 | `server/app.py` | FastAPI WebSocket server; the wire protocol is documented at the top |
-| `server/agent.py` | Voice-style system prompt, short-term memory; works with any AI model |
+| `server/agent.py` | Voice-style system prompt and memory; works with any AI model |
+| `server/memory/` | JSON memory files and the tools the AI uses to change them |
+| `server/reminders.py` | Delivers due reminders to the Pi and the notifier |
 | `server/providers/` | AI model, speech-to-text, text-to-speech and notification providers |
 | `pi_client/main.py` | Wake word → record → send → play loop |
 | `pi_client/providers/` | Wake word, recorder, speaker and offline-voice providers |
@@ -145,11 +147,13 @@ All of these are in `secure.config`:
   (`server-side-fallback-2026-07-01`). If Claude declines a request, it is
   retried on a fallback model rather than failing outright.
 
+## Memory and reminders
+
+The assistant remembers facts about you, notes and reminders in JSON files on
+the VPS, and speaks reminders on the Pi (and sends them via Telegram). See
+[memory.md](memory.md).
+
 ## Next phases
 
-- **Phase 2**: reminders and notes, stored in SQLite. Claude gets tools to
-  create, list and cancel reminders, with spoken confirmation first. A scheduler
-  pushes due reminders to the Pi (the client already plays messages sent
-  between turns) and to Telegram.
-- **Phase 3**: web search for Q&A, a long-term preferences memory, and cost caps.
+- **Phase 3**: web search for Q&A, and cost caps.
 - **Phase 4**: streaming speech for faster, interruptible replies.

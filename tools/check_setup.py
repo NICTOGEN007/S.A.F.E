@@ -42,8 +42,8 @@ async def check(send_notification: bool) -> bool:
     all_ok = True
     async with httpx.AsyncClient(timeout=60) as http:
         try:
-            agent = Agent(build_llm(config, http), settings)
-            reply = await agent.reply(agent.new_conversation(), "Say 'setup works' and nothing else.")
+            agent = Agent(build_llm(config, http), settings)  # no memory: nothing is saved
+            reply = await agent.reply("Say 'setup works' and nothing else.")
             all_ok &= report(f"AI model ({names['llm']})", reply != ERROR_REPLY, reply)
         except ConfigError as exc:
             all_ok &= report(f"AI model ({names['llm']})", False, str(exc))

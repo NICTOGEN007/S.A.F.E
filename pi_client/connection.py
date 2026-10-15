@@ -1,9 +1,9 @@
 """Persistent, auto-reconnecting WebSocket connection to the VPS.
 
 A background thread owns the connection: it reconnects with backoff when the
-link drops, and turns server frames into events on ``inbox``. A ``reply``
-whose audio follows in the next binary frame is merged into one event:
-``{"type": "reply", "text": ..., "audio": bytes | None}``.
+link drops, and turns server frames into events on ``inbox``. A ``reply`` or
+``announcement`` whose audio follows in the next binary frame is merged into
+one event: ``{"type": "reply", "text": ..., "audio": bytes | None}``.
 """
 
 from __future__ import annotations
@@ -102,7 +102,7 @@ class ServerConnection:
                 event = json.loads(frame)
             except json.JSONDecodeError:
                 continue
-            if event.get("type") == "reply":
+            if event.get("type") in ("reply", "announcement"):
                 audio = ws.recv() if event.get("audio") else None
                 event["audio"] = audio if isinstance(audio, bytes) else None
             self.inbox.put(event)

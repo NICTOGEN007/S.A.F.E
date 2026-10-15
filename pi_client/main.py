@@ -17,6 +17,8 @@ from pi_client.connection import ServerConnection
 from pi_client.settings import ClientComponents, ClientSettings, build_client_components
 
 FINAL_EVENTS = {"reply", "empty", "error", "disconnected"}
+# Played between turns, when nothing else is using the speaker.
+UNPROMPTED_EVENTS = {"announcement", "reply", "error"}
 
 
 class VoiceClient:
@@ -24,11 +26,13 @@ class VoiceClient:
         self.settings = settings
         self.parts = parts
         self.conn = conn
+        # Announcements (reminders) that arrived mid-turn; played after it.
+        self.pending: list[dict] = []
 
     def play_event(self, event: dict) -> None:
         kind = event.get("type")
-        if kind == "reply":
-            print(f"[Assistant] {event.get('text', '')}")
+        if kind in ("reply", "announcement"):
+            print(f"[{'Assistant' if kind == 'reply' else 'Announcement'}] {event.get('text', '')}")
             if event.get("audio"):
                 self.parts.player.play_wav(event["audio"])
             else:
@@ -41,11 +45,19 @@ class VoiceClient:
             self.parts.player.play_cue("error")
 
     def _drain_inbox(self) -> None:
+        """Discard leftovers from an earlier, timed-out turn, but keep
+        announcements to play later."""
         while True:
             try:
-                self.conn.inbox.get_nowait()
+                event = self.conn.inbox.get_nowait()
             except queue.Empty:
                 return
+            if event.get("type") == "announcement":
+                self.pending.append(event)
+
+    def play_pending(self) -> None:
+        while self.pending:
+            self.play_event(self.pending.pop(0))
 
     def handle_turn(self) -> None:
         player = self.parts.player
@@ -57,7 +69,7 @@ class VoiceClient:
             return
         player.play_cue("done")
 
-        self._drain_inbox()  # discard anything left over from an earlier, timed-out turn
+        self._drain_inbox()
         if not self.conn.send_audio(wav):
             print("[Client] Not connected to the server.")
             self.parts.fallback_voice.speak("I can't reach the server right now.")
@@ -71,6 +83,9 @@ class VoiceClient:
                 break
             if event.get("type") == "transcript":
                 print(f"[You] {event.get('text', '')}")
+            if event.get("type") == "announcement":
+                self.pending.append(event)
+                continue
             if event.get("type") == "disconnected":
                 self.parts.fallback_voice.speak("I lost the connection to the server.")
                 return
@@ -96,19 +111,20 @@ class VoiceClient:
                     time.sleep(0.1)
                     try:
                         self.handle_turn()
+                        self.play_pending()
                     except Exception as exc:
                         print(f"[Client] Turn failed: {exc}")
                     wake_word.start(triggered.set)
                     continue
 
-                # Anything the server sends between turns (e.g. a late reply, or
-                # reminders in Phase 2) is played with the wake word paused so the
-                # speaker can't trigger it.
+                # Anything the server sends between turns (a reminder, or a late
+                # reply) is played with the wake word paused so the speaker
+                # can't trigger it.
                 try:
                     event = self.conn.inbox.get_nowait()
                 except queue.Empty:
                     continue
-                if event.get("type") in ("reply", "error"):
+                if event.get("type") in UNPROMPTED_EVENTS:
                     wake_word.stop()
                     self.play_event(event)
                     wake_word.start(triggered.set)

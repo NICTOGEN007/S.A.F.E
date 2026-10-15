@@ -9,3 +9,5 @@ __pycache__/
 .env
 reply.wav
 .pytest_cache/
+# Assistant memory (personal data)
+data/

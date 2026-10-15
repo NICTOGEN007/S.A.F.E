@@ -7,9 +7,10 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from core.registry import ConfigError
-from server.agent import ERROR_REPLY, FALLBACK_REPLY, Agent, Conversation
+from server.agent import ERROR_REPLY, FALLBACK_REPLY, Agent
 from server.app import create_app
 from server.components import Components
+from server.memory.store import MemoryStore
 from server.settings import ServerSettings
 from tests.conftest import TOKEN
 from tests.fakes import FakeLLM, FakeNotifier, FakeSTT, FakeTTS
@@ -21,13 +22,21 @@ def make_settings(**overrides) -> ServerSettings:
     return ServerSettings(**{"assistant_token": TOKEN, **overrides})
 
 
-def make_app(settings=None, stt=None, tts=None, llm=None):
-    parts = Components(llm=llm or FakeLLM(), stt=stt or FakeSTT(), tts=tts or FakeTTS(), notifier=FakeNotifier())
-    return create_app(settings or make_settings(), parts), parts
+@pytest.fixture
+def memory(tmp_path):
+    return MemoryStore(tmp_path / "memory")
 
 
 @pytest.fixture
-def client_and_parts():
+def make_app(memory):
+    def make(settings=None, stt=None, tts=None, llm=None):
+        parts = Components(llm=llm or FakeLLM(), stt=stt or FakeSTT(), tts=tts or FakeTTS(), notifier=FakeNotifier())
+        return create_app(settings or make_settings(), parts, memory, run_scheduler=False), parts
+    return make
+
+
+@pytest.fixture
+def client_and_parts(make_app):
     app, parts = make_app()
     with TestClient(app) as client:
         yield client, parts
@@ -60,7 +69,7 @@ def test_audio_turn(client_and_parts):
     assert messages[-1]["content"].endswith("] what time is it")
 
 
-def test_text_turn_remembers_conversation(client_and_parts):
+def test_text_turn_remembers_conversation(client_and_parts, memory):
     client, parts = client_and_parts
     with client.websocket_connect("/ws", headers=AUTH) as ws:
         for text in ("hello", "and again"):
@@ -70,9 +79,10 @@ def test_text_turn_remembers_conversation(client_and_parts):
     second = parts.llm.calls[1][1]
     assert [m["role"] for m in second] == ["user", "assistant", "user"]
     assert second[1]["content"] == "It is noon."
+    assert len(memory.conversation_messages()) == 4  # saved to conversation.json
 
 
-def test_text_only_tts():
+def test_text_only_tts(make_app):
     class SilentTTS:
         async def synthesize(self, text):
             return None
@@ -83,14 +93,14 @@ def test_text_only_tts():
         assert ws.receive_json() == {"type": "reply", "text": "It is noon.", "audio": False}
 
 
-def test_empty_transcript():
+def test_empty_transcript(make_app):
     app, _ = make_app(stt=FakeSTT(""))
     with TestClient(app) as client, client.websocket_connect("/ws", headers=AUTH) as ws:
         ws.send_bytes(b"RIFF")
         assert ws.receive_json() == {"type": "empty"}
 
 
-def test_oversized_audio_rejected():
+def test_oversized_audio_rejected(make_app):
     app, parts = make_app(settings=make_settings(max_audio_bytes=10))
     with TestClient(app) as client, client.websocket_connect("/ws", headers=AUTH) as ws:
         ws.send_bytes(b"x" * 11)
@@ -105,34 +115,23 @@ def test_bad_json(client_and_parts):
         assert ws.receive_json() == {"type": "error", "message": "Invalid JSON."}
 
 
-async def test_refusal_returns_fallback_and_is_not_remembered():
-    agent = Agent(FakeLLM(refused=True), make_settings())
-    conversation = agent.new_conversation()
-    assert await agent.reply(conversation, "something") == FALLBACK_REPLY
-    assert conversation.messages == []
+async def test_refusal_returns_fallback_and_is_not_remembered(memory):
+    agent = Agent(FakeLLM(refused=True), make_settings(), memory)
+    assert await agent.reply("something") == FALLBACK_REPLY
+    assert memory.conversation_messages() == []
 
 
 @pytest.mark.parametrize("llm", [FakeLLM(text=""), FakeLLM(fail=True)])
 async def test_model_failure_is_spoken_apology(llm):
     agent = Agent(llm, make_settings())
-    assert await agent.reply(agent.new_conversation(), "hi") == ERROR_REPLY
+    assert await agent.reply("hi") == ERROR_REPLY
 
 
 async def test_custom_system_prompt():
     llm = FakeLLM()
     agent = Agent(llm, make_settings(system_prompt="Be a pirate."))
-    await agent.reply(agent.new_conversation(), "hi")
+    await agent.reply("hi")
     assert llm.calls[0][0] == "Be a pirate."
-
-
-def test_history_is_trimmed_and_resets_when_idle():
-    conversation = Conversation(max_turns=2, idle_reset_s=60)
-    for i in range(3):
-        conversation.add_turn(f"q{i}", f"a{i}")
-    assert [m["content"] for m in conversation.messages] == ["q1", "a1", "q2", "a2"]
-    conversation.last_activity -= 61
-    conversation.touch()
-    assert conversation.messages == []
 
 
 def test_settings_validation():
@@ -140,4 +139,6 @@ def test_settings_validation():
         make_settings(assistant_token="short").validate()
     with pytest.raises(ConfigError):
         make_settings(timezone="Mars/Base").validate()
-    make_settings(timezone="Asia/Kolkata").validate()
+    with pytest.raises(ConfigError):
+        make_settings(day_starts_at="4am").validate()
+    make_settings(timezone="Asia/Kolkata", day_starts_at="04:00").validate()

@@ -26,6 +26,10 @@ def ask(ws, payload: str | bytes, out_path: str) -> None:
         kind = event.get("type")
         if kind == "transcript":
             print(f"heard:     {event['text']}")
+        elif kind == "announcement":
+            print(f"announcement: {event['text']}")
+            if event.get("audio"):
+                ws.recv()
         elif kind == "reply":
             print(f"assistant: {event['text']}")
             if event.get("audio"):

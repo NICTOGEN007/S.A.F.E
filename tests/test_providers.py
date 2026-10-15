@@ -92,7 +92,7 @@ def test_custom_provider_from_import_path(tmp_path):
 async def test_echo_llm():
     llm = LLM.create("echo")
     agent = Agent(llm, ServerSettings(assistant_token=TOKEN))
-    assert await agent.reply(agent.new_conversation(), "testing one two") == "You said: testing one two"
+    assert await agent.reply("testing one two") == "You said: testing one two"
 
 
 def test_server_built_entirely_from_config(tmp_path, monkeypatch):
@@ -103,6 +103,7 @@ def test_server_built_entirely_from_config(tmp_path, monkeypatch):
         '[stt]\nprovider = "tests.fakes:FakeSTT"\n[stt.options]\ntext = "hello from config"\n'
         '[tts]\nprovider = "none"\n'
         '[notify]\nprovider = "console"\n'
+        f'[memory]\ndir = "{tmp_path / "mem"}"\n'
     )
     monkeypatch.setenv("SECURE_CONFIG", str(cfg))
     app = create_app()

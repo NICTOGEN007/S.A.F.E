@@ -22,17 +22,33 @@ class FakeTTS:
 
 
 class FakeLLM:
-    def __init__(self, text: str = "It is noon.", refused: bool = False, fail: bool = False) -> None:
-        self.text, self.refused, self.fail = text, refused, fail
-        self.calls: list[tuple[str, list[dict]]] = []
+    """Replies with ``text``. ``tool_calls`` is a list of (name, args) the
+    "model" calls first, through run_tool, before answering."""
 
-    async def generate(self, system: str, messages: list[dict]) -> LLMReply:
+    def __init__(self, text: str = "It is noon.", refused: bool = False, fail: bool = False,
+                 tool_calls: list | None = None) -> None:
+        self.text, self.refused, self.fail = text, refused, fail
+        self.tool_calls = tool_calls or []
+        self.calls: list[tuple[str, list[dict]]] = []
+        self.tool_results: list = []
+        self.tool_names: list[str] = []
+
+    async def generate(self, system, messages, tools=(), run_tool=None) -> LLMReply:
         self.calls.append((system, [dict(m) for m in messages]))
+        self.tool_names = [t.name for t in tools]
         if self.fail:
             raise RuntimeError("model down")
+        for name, args in self.tool_calls:
+            self.tool_results.append(await run_tool(name, args))
         return LLMReply(self.text, refused=self.refused)
 
 
 class FakeNotifier:
+    def __init__(self, fail: bool = False) -> None:
+        self.sent: list[str] = []
+        self.fail = fail
+
     async def send(self, text: str) -> None:
-        pass
+        if self.fail:
+            raise RuntimeError("notifier down")
+        self.sent.append(text)

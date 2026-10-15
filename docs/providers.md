@@ -98,7 +98,7 @@ Each folder's `base.py` is the authoritative definition.
 
 | Component | Method(s) | Contract |
 |---|---|---|
-| AI model | `async generate(system, messages) -> LLMReply` | `messages` alternate user/assistant `{"role", "content"}`; return `LLMReply(text)` or `LLMReply("", refused=True)`; raise on failure |
+| AI model | `async generate(system, messages, tools=(), run_tool=None) -> LLMReply` | `messages` alternate user/assistant `{"role", "content"}`; for each tool call the model makes, `await run_tool(name, args)` and send the result back, until it answers; return `LLMReply(text)` or `LLMReply("", refused=True)`; raise on failure |
 | Speech-to-text | `async transcribe(wav_bytes) -> str` | 16 kHz mono WAV in; `""` if nothing was said |
 | Text-to-speech | `async synthesize(text) -> bytes \| None` | WAV bytes, or `None` to let the Pi speak offline |
 | Notifications | `async send(text) -> None` | raise on failure |
@@ -108,5 +108,7 @@ Each folder's `base.py` is the authoritative definition.
 | Offline voice | `speak(text)` | must not raise |
 
 Memory, the system prompt and timekeeping live in `server/agent.py` and work
-the same with every AI model. A new LLM provider only has to send messages
-and return text.
+the same with every AI model. A new LLM provider only has to send messages,
+run the tool calls it's given (that's how memory works, see
+[memory.md](memory.md)), and return text. A provider that ignores `tools`
+still chats; it just can't remember.
