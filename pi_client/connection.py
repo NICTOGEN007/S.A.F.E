@@ -1,9 +1,9 @@
 """Persistent, auto-reconnecting WebSocket connection to the VPS.
 
 A background thread owns the connection: it reconnects with backoff when the
-link drops, and turns server frames into events on ``inbox``. A ``reply`` or
-``announcement`` whose audio follows in the next binary frame is merged into
-one event: ``{"type": "reply", "text": ..., "audio": bytes | None}``.
+link drops, and turns server frames into events on ``inbox``. A ``reply``,
+``announcement`` or ``reply_chunk`` whose audio follows in the next binary
+frame is merged into one event: ``{"type": ..., "text": ..., "audio": bytes | None}``.
 """
 
 from __future__ import annotations
@@ -17,6 +17,8 @@ from websockets.exceptions import ConnectionClosed, InvalidStatus
 from websockets.sync.client import ClientConnection, connect
 
 MAX_BACKOFF_S = 60.0
+# Server messages that may be followed by a binary WAV frame.
+SPOKEN_EVENTS = ("reply", "announcement", "reply_chunk")
 
 
 class ServerConnection:
@@ -43,6 +45,10 @@ class ServerConnection:
 
     def send_text(self, text: str) -> bool:
         return self._send(json.dumps({"type": "text", "text": text}))
+
+    def send_cancel(self) -> bool:
+        """Ask the server to stop the reply in progress."""
+        return self._send(json.dumps({"type": "cancel"}))
 
     def _send(self, payload: str | bytes) -> bool:
         with self._lock:
@@ -102,7 +108,7 @@ class ServerConnection:
                 event = json.loads(frame)
             except json.JSONDecodeError:
                 continue
-            if event.get("type") in ("reply", "announcement"):
+            if event.get("type") in SPOKEN_EVENTS:
                 audio = ws.recv() if event.get("audio") else None
                 event["audio"] = audio if isinstance(audio, bytes) else None
             self.inbox.put(event)

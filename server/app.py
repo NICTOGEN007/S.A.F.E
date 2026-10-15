@@ -5,13 +5,23 @@ Protocol (one WebSocket per device, ``Authorization: Bearer <ASSISTANT_TOKEN>``)
 Client -> server
   binary frame                         a WAV recording of one utterance
   {"type": "text", "text": "..."}      a typed request (for testing without a mic)
+  {"type": "cancel"}                   stop the reply in progress (the user
+                                       interrupted); answered with "cancelled"
 
 Server -> client
   {"type": "transcript", "text": ...}  what the server heard (audio requests only)
   {"type": "empty"}                    nothing intelligible was heard
-  {"type": "reply", "text": ..., "audio": true|false}
-                                       the answer; if audio is true the next
+  {"type": "reply_chunk", "text": ..., "audio": true|false}
+                                       one sentence of the answer, sent as soon
+                                       as it's ready; if audio is true the next
                                        frame is a binary WAV of it spoken aloud
+  {"type": "reply_end", "text": ...}   the answer is complete (full text)
+  {"type": "reply", "text": ..., "audio": true|false}
+                                       a whole answer in one piece (when
+                                       [server] stream_replies = false, or a
+                                       spending-limit notice); audio as above
+  {"type": "cancelled"}                the interrupted reply has stopped; all
+                                       of its chunks were sent before this
   {"type": "announcement", "text": ..., "audio": true|false}
                                        sent unprompted (e.g. a due reminder);
                                        audio follows the same way as a reply
@@ -41,6 +51,7 @@ from server.devices import Device, DeviceHub
 from server.memory.store import MemoryStore
 from server.reminders import ReminderScheduler
 from server.settings import ServerSettings, build_budget, build_memory
+from server.speech_stream import ReplySpeaker
 
 log = logging.getLogger(__name__)
 
@@ -130,6 +141,19 @@ def create_app(
             await record("tts", tts_name, text)
         await device.send_spoken("reply", text, audio)
 
+    async def answer(device: Device, text: str) -> None:
+        """Run the agent and speak its answer: sentence by sentence as it's
+        written when streaming is on, otherwise all at once."""
+        if not settings.stream_replies:
+            await send_reply(device, await agent.reply(text))
+            return
+        speaker = ReplySpeaker(device, tts, on_synthesized=lambda sentence: record("tts", tts_name, sentence))
+        try:
+            await agent.reply(text, on_text=speaker.feed)
+            await speaker.finish()
+        finally:
+            await speaker.cancel()  # no-op once finished; stops speech if interrupted
+
     async def refuse_if_over_budget(device: Device) -> bool:
         """At a spending limit, answer without calling any paid service: the
         Pi speaks the message with its offline voice."""
@@ -155,24 +179,26 @@ def create_app(
             await device.send_json({"type": "empty"})
             return
         await device.send_json({"type": "transcript", "text": text})
-        await send_reply(device, await agent.reply(text))
+        await answer(device, text)
 
-    async def handle_text(device: Device, raw: str) -> None:
-        try:
-            message = json.loads(raw)
-        except json.JSONDecodeError:
-            await device.send_json({"type": "error", "message": "Invalid JSON."})
-            return
-        if not isinstance(message, dict) or message.get("type") != "text":
-            await device.send_json({"type": "error", "message": "Unknown message type."})
-            return
-        text = str(message.get("text", "")).strip()
+    async def handle_text(device: Device, text: str) -> None:
         if not text:
             await device.send_json({"type": "empty"})
             return
         if await refuse_if_over_budget(device):
             return
-        await send_reply(device, await agent.reply(text))
+        await answer(device, text)
+
+    async def run_request(device: Device, request) -> None:
+        try:
+            await request
+        except asyncio.CancelledError:
+            log.info("Reply interrupted")
+            raise
+        except Exception:
+            log.exception("Request failed")
+            with contextlib.suppress(Exception):
+                await device.send_json({"type": "error", "message": "Something went wrong."})
 
     @app.websocket("/ws")
     async def ws_endpoint(websocket: WebSocket) -> None:
@@ -186,18 +212,51 @@ def create_app(
         device = Device(websocket)
         hub.add(device)
         log.info("Device connected")
+        # The request being answered. It runs as a task so this loop keeps
+        # reading and can act on a "cancel" (the user spoke over the reply).
+        current: asyncio.Task | None = None
+
+        async def stop_current() -> None:
+            nonlocal current
+            if current and not current.done():
+                current.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await current
+            current = None
+
+        async def start(request) -> None:
+            nonlocal current
+            await stop_current()  # one request at a time per device
+            current = asyncio.create_task(run_request(device, request))
+
         try:
             while True:
                 frame = await websocket.receive()
                 if frame["type"] == "websocket.disconnect":
                     break
                 if frame.get("bytes") is not None:
-                    await handle_audio(device, frame["bytes"])
-                elif frame.get("text") is not None:
-                    await handle_text(device, frame["text"])
+                    await start(handle_audio(device, frame["bytes"]))
+                    continue
+                if frame.get("text") is None:
+                    continue
+                try:
+                    message = json.loads(frame["text"])
+                except json.JSONDecodeError:
+                    await device.send_json({"type": "error", "message": "Invalid JSON."})
+                    continue
+                kind = message.get("type") if isinstance(message, dict) else None
+                if kind == "text":
+                    await start(handle_text(device, str(message.get("text", "")).strip()))
+                elif kind == "cancel":
+                    await stop_current()
+                    # Everything from the cancelled reply was sent before this.
+                    await device.send_json({"type": "cancelled"})
+                else:
+                    await device.send_json({"type": "error", "message": "Unknown message type."})
         except WebSocketDisconnect:
             pass
         finally:
+            await stop_current()
             hub.remove(device)
             log.info("Device disconnected")
 

@@ -57,6 +57,9 @@ class ToolResult:
 # Runs one tool call: (tool name, parsed arguments) -> result to show the model.
 RunTool = Callable[[str, dict[str, Any]], Awaitable[ToolResult]]
 
+# Receives the answer's text as it is generated, piece by piece.
+OnText = Callable[[str], Awaitable[None]]
+
 
 class LLMProvider(Protocol):
     async def generate(
@@ -65,6 +68,7 @@ class LLMProvider(Protocol):
         messages: list[dict],
         tools: Sequence[ToolSpec] = (),
         run_tool: RunTool | None = None,
+        on_text: OnText | None = None,
     ) -> LLMReply:
         """``messages`` alternate {"role": "user"|"assistant", "content": str},
         oldest first, ending with the user's latest message.
@@ -76,6 +80,12 @@ class LLMProvider(Protocol):
         work, but conversation will).
 
         Fill ``LLMReply.usage`` so spending caps can count the cost.
+
+        Streaming is optional: a provider that accepts ``on_text`` awaits it
+        with each new piece of the answer as it arrives, so the Pi can start
+        speaking early. ``LLMReply.text`` must still hold the whole answer.
+        Providers without an ``on_text`` parameter are called without it and
+        their answer is spoken once complete.
 
         Raise any exception on failure; the assistant turns it into a spoken
         apology. To have tokens already spent counted, raise

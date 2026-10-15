@@ -19,6 +19,9 @@ read and edit, and speaks reminders when they're due. See
 It searches the web for news, weather and anything recent, and has daily and
 monthly spending caps. See [docs/search-and-budget.md](docs/search-and-budget.md).
 
+Replies are spoken sentence by sentence as they're written, and saying the wake
+word while it talks interrupts it.
+
 ```bash
 python -m tools.check_setup          # VPS: verify API keys
 python -m tools.text_client "hello"  # VPS: talk to the server without a Pi

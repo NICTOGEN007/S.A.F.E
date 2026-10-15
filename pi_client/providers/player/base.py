@@ -16,3 +16,8 @@ class Player(Protocol):
     def play_cue(self, name: str) -> None:
         """Play a short status sound: one of CUES."""
         ...
+
+    def stop(self) -> None:
+        """Stop playback right away (called from another thread when the
+        user interrupts). Safe to call when nothing is playing."""
+        ...

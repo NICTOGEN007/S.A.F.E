@@ -9,3 +9,6 @@ class NoPlayer:
 
     def play_cue(self, name: str) -> None:
         print(f"[Player] *{name} cue*")
+
+    def stop(self) -> None:
+        print("[Player] (stopped)")

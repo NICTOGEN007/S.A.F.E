@@ -21,11 +21,16 @@ class Device:
             await self._ws.send_json(message)
 
     async def send_spoken(self, kind: str, text: str, audio: bytes | None) -> None:
-        """Send {"type": kind, "text", "audio": bool}, then the WAV if any."""
-        async with self._lock:
-            await self._ws.send_json({"type": kind, "text": text, "audio": bool(audio)})
-            if audio:
-                await self._ws.send_bytes(audio)
+        """Send {"type": kind, "text", "audio": bool}, then the WAV if any.
+        The pair is sent even if the caller is cancelled midway (the user
+        interrupted), so the Pi never gets a header without its audio."""
+        async def send_pair() -> None:
+            async with self._lock:
+                await self._ws.send_json({"type": kind, "text": text, "audio": bool(audio)})
+                if audio:
+                    await self._ws.send_bytes(audio)
+
+        await asyncio.shield(send_pair())
 
 
 class DeviceHub:

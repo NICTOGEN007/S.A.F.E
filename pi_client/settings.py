@@ -18,8 +18,10 @@ from pi_client.providers.wake_word.base import WakeWordDetector
 class ClientSettings:
     server_url: str  # e.g. wss://assistant.example.com/ws
     token: str
-    # Seconds to wait for the server's answer.
+    # Seconds to wait for the server's answer (or its next sentence).
     reply_timeout_s: float = 45.0
+    # Say the wake word while it's talking to cut it off and ask something new.
+    interrupt_with_wake_word: bool = True
 
     @classmethod
     def from_config(cls, config: dict[str, Any]) -> "ClientSettings":
@@ -33,6 +35,7 @@ class ClientSettings:
             server_url=server_url,
             token=require_env(client.get("token_env", "ASSISTANT_TOKEN"), "device token"),
             reply_timeout_s=float(client.get("reply_timeout_s", 45)),
+            interrupt_with_wake_word=bool(client.get("interrupt_with_wake_word", True)),
         )
 
 

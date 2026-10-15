@@ -21,6 +21,8 @@ class ServerSettings:
     # Largest recording accepted (~30s of 16 kHz 16-bit mono is ~1 MB).
     max_audio_bytes: int = 5 * 1024 * 1024
     assistant_name: str = "S.E.C.U.R.E"
+    # Speak replies sentence by sentence as they're written (Phase 4).
+    stream_replies: bool = True
     # Turns of today's conversation sent to the AI.
     history_turns: int = 20
     # Replaces the built-in voice-assistant system prompt when set.
@@ -80,6 +82,7 @@ class ServerSettings:
             assistant_token=require_env(server.get("token_env", "ASSISTANT_TOKEN"), "device token"),
             timezone=server.get("timezone", "UTC"),
             max_audio_bytes=int(server.get("max_audio_bytes", 5 * 1024 * 1024)),
+            stream_replies=bool(server.get("stream_replies", True)),
             assistant_name=assistant.get("name", "S.E.C.U.R.E"),
             history_turns=int(assistant.get("history_turns", 20)),
             system_prompt=assistant.get("system_prompt") or None,

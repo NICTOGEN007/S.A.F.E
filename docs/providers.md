@@ -109,14 +109,14 @@ Each folder's `base.py` is the authoritative definition.
 
 | Component | Method(s) | Contract |
 |---|---|---|
-| AI model | `async generate(system, messages, tools=(), run_tool=None) -> LLMReply` | `messages` alternate user/assistant `{"role", "content"}`; for each tool call the model makes, `await run_tool(name, args)` and send the result back, until it answers; return `LLMReply(text)` or `LLMReply("", refused=True)`; raise on failure |
+| AI model | `async generate(system, messages, tools=(), run_tool=None, on_text=None) -> LLMReply` | `messages` alternate user/assistant `{"role", "content"}`; for each tool call the model makes, `await run_tool(name, args)` and send the result back, until it answers; return `LLMReply(text)` or `LLMReply("", refused=True)`; raise on failure; optionally `await on_text(piece)` as the answer is written so the Pi can start speaking early |
 | Speech-to-text | `async transcribe(wav_bytes) -> str` | 16 kHz mono WAV in; `""` if nothing was said |
 | Text-to-speech | `async synthesize(text) -> bytes \| None` | WAV bytes, or `None` to let the Pi speak offline |
 | Notifications | `async send(text) -> None` | raise on failure |
 | Web search | `async search(query, max_results) -> list[SearchResult]` | best first; raise on failure |
 | Wake word | `start(on_detected)`, `stop()` | `start` returns at once and listens in the background; `stop` releases the mic and is safe to call twice |
 | Recorder | `record() -> bytes \| None` | blocks; WAV bytes, or `None` if nothing was said |
-| Speaker | `play_wav(wav)`, `play_cue(name)` | cue names: `listening`, `done`, `error` |
+| Speaker | `play_wav(wav)`, `play_cue(name)`, `stop()` | cue names: `listening`, `done`, `error`; `stop()` is called from another thread to cut playback off when you interrupt |
 | Offline voice | `speak(text)` | must not raise |
 
 Memory, the system prompt and timekeeping live in `server/agent.py` and work

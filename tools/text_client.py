@@ -4,41 +4,70 @@
     python -m tools.text_client --wav question.wav
     python -m tools.text_client            # interactive prompt
 
-The spoken reply is saved to reply.wav (override with --out).
+Each sentence is printed as it arrives, with the time since the request was
+sent, which shows how long you'd wait before the Pi starts talking. The spoken
+reply is saved to reply.wav (override with --out).
 """
 
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import sys
+import time
+import wave
 
 from websockets.sync.client import connect
 
 from core.config import load_config, section
 
 
+def save_wavs(parts: list[bytes], out_path: str) -> None:
+    """Join the reply's per-sentence WAVs into one file."""
+    with wave.open(out_path, "wb") as out:
+        for i, part in enumerate(parts):
+            with wave.open(io.BytesIO(part)) as w:
+                if i == 0:
+                    out.setparams(w.getparams())
+                out.writeframes(w.readframes(w.getnframes()))
+    print(f"(audio saved to {out_path})")
+
+
 def ask(ws, payload: str | bytes, out_path: str) -> None:
+    started = time.monotonic()
+    audio: list[bytes] = []
+
+    def stamp() -> str:
+        return f"[{time.monotonic() - started:5.2f}s]"
+
     ws.send(payload)
     while True:
         event = json.loads(ws.recv())
         kind = event.get("type")
         if kind == "transcript":
-            print(f"heard:     {event['text']}")
+            print(f"{stamp()} heard:     {event['text']}")
         elif kind == "announcement":
-            print(f"announcement: {event['text']}")
+            print(f"{stamp()} announcement: {event['text']}")
             if event.get("audio"):
                 ws.recv()
-        elif kind == "reply":
-            print(f"assistant: {event['text']}")
+        elif kind == "reply_chunk":
+            print(f"{stamp()} assistant: {event['text']}")
             if event.get("audio"):
-                with open(out_path, "wb") as f:
-                    f.write(ws.recv())
-                print(f"(audio saved to {out_path})")
+                audio.append(ws.recv())
+        elif kind == "reply_end":
+            print(f"{stamp()} (done)")
+            if audio:
+                save_wavs(audio, out_path)
+            return
+        elif kind == "reply":
+            print(f"{stamp()} assistant: {event['text']}")
+            if event.get("audio"):
+                save_wavs([ws.recv()], out_path)
             return
         else:
-            print(f"{kind}: {event.get('message', '')}")
+            print(f"{stamp()} {kind}: {event.get('message', '')}")
             return
 
 

@@ -61,8 +61,9 @@ def test_audio_turn(client_and_parts):
     with client.websocket_connect("/ws", headers=AUTH) as ws:
         ws.send_bytes(b"RIFFfakewav")
         assert ws.receive_json() == {"type": "transcript", "text": "what time is it"}
-        assert ws.receive_json() == {"type": "reply", "text": "It is noon.", "audio": True}
+        assert ws.receive_json() == {"type": "reply_chunk", "text": "It is noon.", "audio": True}
         assert ws.receive_bytes() == b"RIFFIt is noon."
+        assert ws.receive_json() == {"type": "reply_end", "text": "It is noon."}
     assert parts.stt.calls == [b"RIFFfakewav"]
     system, messages = parts.llm.calls[0]
     assert "voice assistant" in system
@@ -74,8 +75,9 @@ def test_text_turn_remembers_conversation(client_and_parts, memory):
     with client.websocket_connect("/ws", headers=AUTH) as ws:
         for text in ("hello", "and again"):
             ws.send_json({"type": "text", "text": text})
-            assert ws.receive_json()["type"] == "reply"
+            assert ws.receive_json()["type"] == "reply_chunk"
             ws.receive_bytes()
+            assert ws.receive_json()["type"] == "reply_end"
     second = parts.llm.calls[1][1]
     assert [m["role"] for m in second] == ["user", "assistant", "user"]
     assert second[1]["content"] == "It is noon."
@@ -90,7 +92,8 @@ def test_text_only_tts(make_app):
     app, _ = make_app(tts=SilentTTS())
     with TestClient(app) as client, client.websocket_connect("/ws", headers=AUTH) as ws:
         ws.send_json({"type": "text", "text": "hi"})
-        assert ws.receive_json() == {"type": "reply", "text": "It is noon.", "audio": False}
+        assert ws.receive_json() == {"type": "reply_chunk", "text": "It is noon.", "audio": False}
+        assert ws.receive_json() == {"type": "reply_end", "text": "It is noon."}
 
 
 def test_empty_transcript(make_app):

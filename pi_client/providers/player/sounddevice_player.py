@@ -39,3 +39,8 @@ class SoundDevicePlayer:
     def play_cue(self, name: str) -> None:
         if name in self._cues:
             self._play(self._cues[name], CUE_RATE)
+
+    def stop(self) -> None:
+        import sounddevice as sd
+
+        sd.stop()  # also ends the sd.wait() in the playing thread

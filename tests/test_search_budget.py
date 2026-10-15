@@ -211,8 +211,9 @@ def test_server_records_speech_costs(tmp_path, budget):
     with TestClient(app) as client, client.websocket_connect("/ws", headers=AUTH) as ws:
         ws.send_bytes(make_wav(10))
         assert ws.receive_json()["type"] == "transcript"
-        assert ws.receive_json() == {"type": "reply", "text": "It is noon.", "audio": True}
+        assert ws.receive_json() == {"type": "reply_chunk", "text": "It is noon.", "audio": True}
         ws.receive_bytes()
+        assert ws.receive_json()["type"] == "reply_end"
     assert budget.day()["stt"] == pytest.approx(0.001)
     assert budget.day()["tts"] == pytest.approx(0.015 * len("It is noon.") / 1000)
 

@@ -110,7 +110,8 @@ def test_server_built_entirely_from_config(tmp_path, monkeypatch):
     with TestClient(app) as client, client.websocket_connect("/ws", headers={"Authorization": f"Bearer {TOKEN}"}) as ws:
         ws.send_bytes(b"RIFF")
         assert ws.receive_json() == {"type": "transcript", "text": "hello from config"}
-        assert ws.receive_json() == {"type": "reply", "text": "You said: hello from config", "audio": False}
+        assert ws.receive_json() == {"type": "reply_chunk", "text": "You said: hello from config", "audio": False}
+        assert ws.receive_json() == {"type": "reply_end", "text": "You said: hello from config"}
 
 
 async def test_openai_compatible_llm_request_shape():

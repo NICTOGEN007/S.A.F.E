@@ -130,6 +130,24 @@ set `[client.wake_word] provider = "keyboard"` and press Enter to talk.
 | Low two-note tone | Didn't catch that, or the server returned an error |
 | Robotic offline voice | The Pi can't reach the server |
 
+## Faster and interruptible replies
+
+- **Sentence by sentence:** the Pi starts speaking as soon as the first
+  sentence of the answer is written, while the rest is still being generated
+  and turned into speech.
+- **Interrupting:** say the wake word while it's talking. It stops at once
+  and listens for your new command. Today's conversation keeps only the part of
+  the answer that had been sent before you interrupted, marked as
+  interrupted.
+- **Settings:**
+  - `[client] interrupt_with_wake_word`: set it to `false` if the assistant's
+    own voice sets off the wake word. That can happen if it says a word that
+    sounds like yours, or if the speaker sits close to the mic.
+  - `[server] stream_replies`: set it to `false` to send whole replies, as
+    before.
+- **Checking the timing:** `python -m tools.text_client "a question"` shows
+  when each sentence arrives.
+
 ## Tuning
 
 All of these are in `secure.config`:
@@ -140,8 +158,9 @@ All of these are in `secure.config`:
 - **Cuts you off, or waits too long**: `pause_s` and `vad_threshold` in
   `[client.recorder.silero_vad]`.
 - **Slow replies**: keep `effort = "low"` in `[llm.claude]`, or try a faster
-  speech-to-text such as `groq`. Each turn is roughly speech-to-text,
-  then Claude, then text-to-speech, so expect 3–5 seconds in this first version.
+  speech-to-text such as `groq`. The wait before it starts talking is
+  speech-to-text, then Claude's first sentence, then speaking that sentence.
+  A web search adds a few seconds. `tools.text_client` prints the timings.
 
 ## Security notes
 
@@ -165,6 +184,9 @@ The assistant searches the web for news, weather and anything recent, and stops
 answering (reminders keep working) once a daily or monthly spending limit is
 reached. See [search-and-budget.md](search-and-budget.md).
 
-## Next phases
+## Possible next steps
 
-- **Phase 4**: streaming speech for faster, interruptible replies.
+- Streaming speech-to-text, so transcription happens while you're still
+  talking.
+- Implementing more of the placeholder providers (Gemini, WhatsApp,
+  ElevenLabs, ...).
