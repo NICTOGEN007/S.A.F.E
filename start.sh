@@ -6,6 +6,7 @@
 #   ./start.sh --check    run tools.check_setup first
 #   ./start.sh --text     server + type instead of talking
 #   ./start.sh --server   server only (e.g. when the client runs on a Pi)
+#   ./start.sh --timing   print how long each step takes (server and client together)
 #   ./start.sh --debug    detailed server log: what was heard, answered, timings
 #
 # To try one part on its own (AI model, speech-to-text, text-to-speech...),
@@ -29,8 +30,9 @@ for arg in "$@"; do
         --check) check=1 ;;
         --text) mode="text" ;;
         --server) mode="server" ;;
+        --timing) export SECURE_TIMING=1 ;;
         --debug) export SECURE_LOG_LEVEL=DEBUG ;;
-        -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
         *) echo "Unknown option: $arg (see --help)"; exit 1 ;;
     esac
 done
@@ -96,8 +98,13 @@ if ! "$PY" -c "import urllib.request; urllib.request.urlopen('http://$HOST:$PORT
 fi
 echo "Server ready on $HOST:$PORT."
 
+# Show the server's timing lines here too, next to the client's.
+if [[ -n "${SECURE_TIMING:-}" && "$mode" != "server" ]]; then
+    tail -n 0 --pid=$$ -F "$LOG" 2>/dev/null | grep --line-buffered -F "[timing]" &
+fi
+
 case "$mode" in
     voice) "$PY" -m pi_client.main ;;
     text) "$PY" -m tools.text_client --url "ws://$HOST:$PORT/ws" ;;
-    server) echo "Press Ctrl+C to stop."; tail -n 0 -f "$LOG" ;;
+    server) echo "Press Ctrl+C to stop."; tail -n 0 -f "$LOG" ;;  # includes [timing] lines
 esac

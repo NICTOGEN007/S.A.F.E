@@ -43,6 +43,46 @@ AI model only:
 - `--show-prompt`: prints the full system prompt and messages sent to the model.
 - Spending is counted in your budget as usual (it's real usage).
 
+## Finding what's slow
+
+```bash
+./start.sh --timing          # or --text --timing to type instead of talking
+```
+
+Every step prints a line with how long after the start it happened, from the
+client (wake word, recording, playback) and the server (speech-to-text, each
+AI request, tools, text-to-speech), and each turn ends with a summary:
+
+```
+[timing] client + 1.30s  recording ended (the recorder waited 0.5s of silence to be sure you'd finished)
+[timing] server + 0.31s  speech-to-text done (live): 'what time is it'
+[timing] server + 2.95s  AI request #1: first token (the model has read the prompt)
+[timing] server SUMMARY  speech-to-text 0.31s | AI first words 2.95s | AI whole answer 4.10s | first sentence to speech 0.40s | first audio sent 3.80s | total 5.20s
+[timing] client SUMMARY  you stopped talking -> server heard you 0.32s | -> first sentence arrived 3.85s | -> you hear the reply 3.86s
+```
+
+How to read it:
+
+- **AI first words** is long: the model takes a while to read the prompt.
+  The first request after a pause also loads the model into the GPU (keep it
+  loaded with `OLLAMA_KEEP_ALIVE=-1`, see [local-llm.md](local-llm.md)). A
+  big "prompt tokens" count means a long prompt: lower `[assistant]
+  history_turns`.
+- **A tool call before the answer** (e.g. web search) adds a second AI
+  request; the lines show how long the tool and each request took.
+- **Answer tokens/s** is low (under ~20 on a GPU): the model is running on
+  the CPU, or is too big for the GPU. Check with `ollama ps`.
+- **No first words until the whole answer is done**: an old Ollama that
+  doesn't stream when tools are offered. Update it.
+- **first sentence to speech** is long: text-to-speech is slow; try a
+  "low" or "medium" Piper voice.
+- **recording ended** comes long after you stop talking: the recorder waits
+  `pause_s` of silence (under `[client.recorder.silero_vad]`); background
+  noise can keep it recording.
+
+Timing also works when running parts separately: `SECURE_TIMING=1` before
+the command (e.g. `SECURE_TIMING=1 venv/bin/python -m pi_client.main`).
+
 ## Finding the faulty part
 
 1. `python -m tools.check_setup`: a quick pass over everything.

@@ -124,3 +124,27 @@ def test_search_and_notify(workdir, capsys):
 def test_config_problems_are_reported(workdir, capsys):
     assert debug.main(["tts", "--provider", "no_such_tts", "hi"]) == 1
     assert "Config problem" in capsys.readouterr().out
+
+
+def test_timing_prints_marks_and_a_summary(monkeypatch, capsys):
+    from core import timing
+
+    monkeypatch.setattr(timing, "ENABLED", True)
+    watch = timing.begin("server", "text request")
+    timing.mark("server", "asking the AI", "ask")
+    timing.mark("server", "first words", "first_words")
+    timing.mark("server", "first words again", "first_words")  # only the first one counts
+    watch.summary([("AI first words", "ask", "first_words"), ("never happened", "ask", "missing")])
+    out = capsys.readouterr().out
+    assert "[timing] server ---- text request ----" in out
+    assert "asking the AI" in out and "SUMMARY  AI first words 0.00s" in out
+    assert "never happened" not in out
+
+
+def test_timing_is_silent_when_off(monkeypatch, capsys):
+    from core import timing
+
+    monkeypatch.setattr(timing, "ENABLED", False)
+    assert timing.begin("client", "turn") is None
+    timing.mark("client", "anything")
+    assert capsys.readouterr().out == ""

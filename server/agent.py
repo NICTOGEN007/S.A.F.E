@@ -10,6 +10,7 @@ import logging
 from datetime import datetime
 from typing import TYPE_CHECKING, Sequence
 
+from core import timing
 from server.memory.store import MemoryStore
 from server.memory.tools import MEMORY_INSTRUCTIONS, build_memory_tools, facts_block
 from server.providers.llm.base import LLMProvider, LLMReply, LLMRequestError, OnText
@@ -76,6 +77,8 @@ class Agent:
         spoken: list[str] = []
 
         async def say(piece: str) -> None:
+            if not spoken:
+                timing.mark("server", "AI's first words arrived", "first_words")
             spoken.append(piece)
             if on_text:
                 await on_text(piece)
@@ -92,6 +95,9 @@ class Agent:
             if self._budget and (limit := self._budget.limit_message()):
                 return await finish(limit)
             kwargs: dict = {"tools": self._tools.specs if self._tools else (), "run_tool": self._tools}
+            timing.mark("server", f"prompt ready: {len(history)} earlier messages today, "
+                                  f"{len(self._memory.facts()) if self._memory else 0} saved facts, "
+                                  f"{len(kwargs['tools'])} tools, ~{(len(system) + len(stamped)) // 4} tokens of instructions")
             if self._streams:
                 kwargs["on_text"] = say
             try:

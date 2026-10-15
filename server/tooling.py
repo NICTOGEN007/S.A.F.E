@@ -4,9 +4,11 @@ executes them for whichever AI provider is in use."""
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
+from core import timing
 from server.providers.llm.base import ToolResult, ToolSpec
 
 log = logging.getLogger(__name__)
@@ -40,8 +42,11 @@ class ToolRunner:
         tool = self._tools.get(name)
         if tool is None:
             return ToolResult(f"Unknown tool {name}.", is_error=True)
+        timing.mark("server", f"tool {name} started")
+        started = time.monotonic()
         try:
             text = await tool.handler(args)
+            timing.mark("server", f"tool {name} finished in {time.monotonic() - started:.2f}s")
         except (KeyError, TypeError, ValueError) as exc:  # ToolError and MemoryActionError included
             detail = f"missing argument {exc}" if isinstance(exc, KeyError) else str(exc)
             log.info("Tool %s refused: %s", name, detail)

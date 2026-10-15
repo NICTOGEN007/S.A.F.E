@@ -16,10 +16,12 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import time
 from typing import Any, Sequence
 
 import httpx
 
+from core import timing
 from server.providers.llm.base import LLMReply, LLMRequestError, OnText, RunTool, TokenUsage, ToolSpec
 
 
@@ -85,12 +87,18 @@ class OpenAICompatibleLLM:
 
     async def _complete(self, body: dict, usage: list[TokenUsage], on_text: OnText | None = None) -> dict:
         """One request; returns the first choice ({"message": ..., "finish_reason": ...})."""
+        n = len(usage) + 1
+        timing.mark("server", f"AI request #{n} sent to {self._model} ({len(body['messages'])} messages, "
+                              f"{len(body.get('tools', []))} tools)")
         if on_text is not None and self._stream:
             return await self._complete_streamed(body, usage, on_text)
         response = await self._http.post(self._url, json=body, headers=self._headers(), timeout=self._timeout)
         _raise_for_status(response)
         data = response.json()
         usage.append(self._usage(data))
+        u = usage[-1]
+        timing.mark("server", f"AI request #{n} done (not streamed): {u.input_tokens} prompt tokens, "
+                              f"{u.output_tokens} answer tokens")
         return data["choices"][0]
 
     async def _complete_streamed(self, body: dict, usage: list[TokenUsage], on_text: OnText) -> dict:
@@ -101,11 +109,13 @@ class OpenAICompatibleLLM:
         calls: dict[int, dict] = {}
         finish_reason = None
         model, last_usage = None, None
+        n, first_token = len(usage) + 1, None
         async with self._http.stream("POST", self._url, json=request, headers=self._headers(),
                                      timeout=self._timeout) as response:
             if response.is_error:
                 await response.aread()
                 _raise_for_status(response)
+            timing.mark("server", f"AI request #{n}: response started")
             async for line in response.aiter_lines():
                 if not line.startswith("data:"):
                     continue
@@ -120,6 +130,9 @@ class OpenAICompatibleLLM:
                     last_usage = data
                 for choice in data.get("choices") or []:
                     delta = choice.get("delta") or {}
+                    if first_token is None and (delta.get("content") or delta.get("tool_calls")):
+                        first_token = time.monotonic()
+                        timing.mark("server", f"AI request #{n}: first token (the model has read the prompt)")
                     if delta.get("content"):
                         content.append(delta["content"])
                         await on_text(delta["content"])
@@ -132,6 +145,15 @@ class OpenAICompatibleLLM:
                         call["function"]["arguments"] += function.get("arguments") or ""
                     finish_reason = choice.get("finish_reason") or finish_reason
         usage.append(self._usage(last_usage or {"model": model}))
+        if timing.ENABLED:
+            u = usage[-1]
+            rate = ""
+            if first_token is not None and u.output_tokens > 1:
+                took = time.monotonic() - first_token
+                rate = f", {u.output_tokens / took:.0f} tokens/s" if took > 0.1 else ""
+            names = ", ".join(c["function"]["name"] for c in calls.values())
+            timing.mark("server", f"AI request #{n} done: {u.input_tokens} prompt tokens, {u.output_tokens} "
+                                  f"answer tokens{rate}" + (f"; it wants to use: {names}" if names else ""))
         message: dict = {"role": "assistant", "content": "".join(content) or None}
         if calls:
             message["tool_calls"] = [calls[i] for i in sorted(calls)]

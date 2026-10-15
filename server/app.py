@@ -51,6 +51,7 @@ from contextlib import asynccontextmanager
 import httpx
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, status
 
+from core import timing
 from core.config import load_config
 from server.agent import Agent
 from server.assistant_tools import SEARCH_INSTRUCTIONS, SPENDING_INSTRUCTIONS, build_search_tool, build_spending_tool
@@ -146,11 +147,14 @@ def create_app(
             log.exception("Could not record spending")
 
     async def send_reply(device: Device, text: str) -> None:
+        started = time.monotonic()
         try:
             audio = await tts.synthesize(text)
         except Exception:
             log.exception("Text-to-speech failed")
             audio = None
+        timing.mark("server", f"text-to-speech took {time.monotonic() - started:.2f}s for the whole answer",
+                    "first_tts_done")
         if audio:
             await record("tts", tts_name, text)
         await device.send_spoken("reply", text, audio)
@@ -159,17 +163,38 @@ def create_app(
         """Run the agent and speak its answer: sentence by sentence as it's
         written when streaming is on, otherwise all at once."""
         log.debug("Asking the AI: %r", text)
+        timing.mark("server", "asking the AI", "ask")
         if not settings.stream_replies:
-            await send_reply(device, await agent.reply(text))
+            answer_text = await agent.reply(text)
+            timing.mark("server", "AI finished writing", "ai_done")
+            await send_reply(device, answer_text)
+            timing.mark("server", "reply sent", "end")
+            timing_summary()
             return
         speaker = ReplySpeaker(device, tts, on_synthesized=lambda sentence: record("tts", tts_name, sentence))
         started = time.monotonic()
         try:
             answer_text = await agent.reply(text, on_text=speaker.feed)
             log.debug("AI answered in %.2fs: %r", time.monotonic() - started, answer_text)
+            timing.mark("server", "AI finished writing", "ai_done")
             await speaker.finish()
+            timing.mark("server", "reply_end sent: every sentence is with the client", "end")
+            timing_summary()
         finally:
             await speaker.cancel()  # no-op once finished; stops speech if interrupted
+
+    def timing_summary() -> None:
+        watch = timing.current("server")
+        if watch is not None:
+            start = "speech_end" if "speech_end" in watch.at else "heard"
+            watch.summary([
+                ("speech-to-text", "speech_end", "heard"),
+                ("AI first words", "ask", "first_words"),
+                ("AI whole answer", "ask", "ai_done"),
+                ("first sentence to speech", "first_sentence", "first_tts_done"),
+                ("first audio sent", start, "first_audio_sent"),
+                ("total", start, "end"),
+            ])
 
     async def refuse_if_over_budget(device: Device) -> bool:
         """At a spending limit, answer without calling any paid service: the
@@ -187,6 +212,8 @@ def create_app(
         await answer(device, text)
 
     async def handle_audio(device: Device, wav: bytes) -> None:
+        timing.begin("server", "voice request (whole recording)")
+        timing.mark("server", f"got the recording ({len(wav)} bytes)", "speech_end")
         if len(wav) > settings.max_audio_bytes:
             await device.send_json({"type": "error", "message": "Recording is too long."})
             return
@@ -200,6 +227,7 @@ def create_app(
             await device.send_json({"type": "error", "message": "Speech-to-text failed."})
             return
         log.debug("Heard in %.2fs: %r", time.monotonic() - started, text)
+        timing.mark("server", f"speech-to-text done: {text!r}", "heard")
         await record("stt", stt_name, wav)
         await respond(device, text)
 
@@ -207,6 +235,7 @@ def create_app(
         """Audio streamed while the user talks (raw 16-bit PCM chunks, then
         None). A provider with transcribe_stream transcribes it live;
         otherwise the chunks are collected and transcribed at the end."""
+        timing.begin("server", "voice request (streamed while you talk)")
         if await refuse_if_over_budget(device):
             return
         received: list[bytes] = []
@@ -218,13 +247,18 @@ def create_app(
                 chunk = await audio.get()
                 if chunk is None:
                     ended = True
+                    seconds = sum(map(len, received)) / (2 * sample_rate)
+                    timing.mark("server", f"end of your speech arrived ({seconds:.1f}s of audio)", "speech_end")
                     return
+                if not received:
+                    timing.mark("server", "first audio arrived: you started talking", "speech_start")
                 received.append(chunk)
                 yield chunk
 
         async def transcribe_rest() -> str:
             async for _ in chunks():  # the rest of the recording, if any
                 pass
+            timing.mark("server", "transcribing the whole recording now")
             return await stt.transcribe(pcm_to_wav(b"".join(received), sample_rate))
 
         try:
@@ -243,6 +277,8 @@ def create_app(
             return
         seconds = sum(map(len, received)) / (2 * sample_rate)
         log.debug("Heard (streamed, %.1fs of audio): %r", seconds, text)
+        live = "live" if hasattr(stt, "transcribe_stream") else "after recording"
+        timing.mark("server", f"speech-to-text done ({live}): {text!r}", "heard")
         if budget is not None:
             try:
                 await budget.record_stt_seconds(stt_name, seconds)
@@ -251,6 +287,8 @@ def create_app(
         await respond(device, text)
 
     async def handle_text(device: Device, text: str) -> None:
+        timing.begin("server", "text request")
+        timing.mark("server", f"question: {text!r}", "heard")
         if not text:
             await device.send_json({"type": "empty"})
             return

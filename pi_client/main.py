@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 
+from core import timing
 from core.config import load_config
 from core.registry import ConfigError
 from pi_client.connection import ServerConnection
@@ -49,10 +50,12 @@ class VoiceClient:
         if kind in ("reply", "announcement", "reply_chunk"):
             label = "Announcement" if kind == "announcement" else "Assistant"
             print(f"[{label}] {event.get('text', '')}")
+            timing.mark("client", "playing a sentence", "first_play")
             if event.get("audio"):
                 self.parts.player.play_wav(event["audio"])
             else:
                 self.parts.fallback_voice.speak(event.get("text", ""))
+            timing.mark("client", "finished playing it")
         elif kind == "error":
             print(f"[Client] Server error: {event.get('message')}")
             self.parts.player.play_cue("error")
@@ -101,6 +104,7 @@ class VoiceClient:
         player = self.parts.player
         recorder = self.parts.recorder
         player.play_cue("listening")
+        timing.mark("client", "'listening' cue played; recording starts")
         print("[Client] Listening for your command...")
 
         # Stream audio to the server while recording, if the recorder can.
@@ -109,6 +113,8 @@ class VoiceClient:
 
         def on_audio(pcm: bytes) -> None:
             if not streamed["started"]:
+                timing.mark("client", "you started talking (speech detected); streaming it to the server",
+                            "speech_start")
                 self._drain_inbox()
                 rate = getattr(recorder, "sample_rate", 16000)
                 streamed["started"] = True
@@ -117,18 +123,23 @@ class VoiceClient:
                 streamed["ok"] = self.conn.send_audio(pcm)
 
         wav = recorder.record(on_audio=on_audio) if stream else recorder.record()
+        pause = getattr(recorder, "_pause_s", None)
+        waited = f" (the recorder waited {pause}s of silence to be sure you'd finished)" if pause else ""
+        timing.mark("client", f"recording ended{waited}", "speech_end")
         if wav is None:
             if streamed["started"]:
                 self.conn.send_event({"type": "audio_abort"})
             print("[Client] No speech heard.")
             return False
-        player.play_cue("done")
 
+        # Tell the server first, so it doesn't wait for the cue to finish.
         if streamed["started"]:
             sent = streamed["ok"] and self.conn.send_event({"type": "audio_end"})
         else:
             self._drain_inbox()
             sent = self.conn.send_audio(wav)
+        timing.mark("client", "end of speech sent to the server" if streamed["started"] else "recording sent to the server")
+        player.play_cue("done")
         if not sent:
             print("[Client] Not connected to the server.")
             self.parts.fallback_voice.speak("I can't reach the server right now.")
@@ -139,6 +150,14 @@ class VoiceClient:
             return self._receive_reply(speech)
         finally:
             speech.close()
+            watch = timing.current("client")
+            if watch is not None:
+                watch.summary([
+                    ("you stopped talking -> server heard you", "speech_end", "heard"),
+                    ("-> first sentence arrived", "speech_end", "first_chunk"),
+                    ("-> you hear the reply", "speech_end", "first_play"),
+                    ("whole reply received", "speech_end", "reply_end"),
+                ])
 
     def _receive_reply(self, speech: ReplyPlayer) -> bool:
         interruptible = self.settings.interrupt_with_wake_word
@@ -168,6 +187,7 @@ class VoiceClient:
             kind = event.get("type")
             deadline = time.monotonic() + self.settings.reply_timeout_s
             if kind == "transcript":
+                timing.mark("client", "the server has transcribed you", "heard")
                 print(f"[You] {event.get('text', '')}")
             elif kind == "announcement":
                 self.pending.append(event)
@@ -176,14 +196,18 @@ class VoiceClient:
                 self.parts.fallback_voice.speak("I lost the connection to the server.")
                 return False
             elif kind == "reply_chunk":
+                timing.mark("client", f"sentence arrived from the server ({len(event.get('audio') or b'')} bytes of audio)",
+                            "first_chunk")
                 speech.put(event)
                 if interruptible and not listening:
                     # The mic is free while the reply plays: listen for the wake word.
                     self.listen()
                     listening = True
             elif kind == "reply_end":
+                timing.mark("client", "the server says the reply is complete", "reply_end")
                 finished = True
             elif kind in FINAL_EVENTS:
+                timing.mark("client", f"{kind} arrived", "first_chunk")
                 speech.put(event)
                 finished = True
 
@@ -194,11 +218,15 @@ class VoiceClient:
             while True:
                 if self.triggered.wait(timeout=0.2):
                     print("[Client] Wake word detected!")
+                    timing.begin("client", "turn")
+                    timing.mark("client", "wake word heard")
                     # Release the mic before recording.
                     self.release_mic()
+                    timing.mark("client", "mic released by the wake word detector")
                     try:
                         while self.handle_turn():  # an interruption starts a new turn
                             print("[Client] Go ahead...")
+                            timing.begin("client", "turn (after interrupting)")
                         self.play_pending()
                     except Exception as exc:
                         print(f"[Client] Turn failed: {exc}")

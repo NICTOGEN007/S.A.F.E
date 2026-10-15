@@ -25,6 +25,7 @@ word while it talks interrupts it.
 
 ```bash
 ./start.sh                           # one machine: server + voice client together (--help for options)
+./start.sh --timing                  # same, printing how long each step takes
 python -m tools.check_setup          # VPS: verify API keys
 python -m tools.text_client "hello"  # VPS: talk to the server without a Pi
 python -m tools.usage                # VPS: what it has cost so far

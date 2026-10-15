@@ -16,6 +16,7 @@ from typing import Any, Sequence
 
 import anthropic
 
+from core import timing
 from core.config import require_env
 from server.providers.llm.base import LLMReply, LLMRequestError, OnText, RunTool, TokenUsage, ToolSpec
 
@@ -91,15 +92,22 @@ class ClaudeLLM:
     async def _request(self, params: dict, on_text: OnText | None, live: list) -> Any:
         """One request to the API, streamed if ``on_text`` is given. ``live``
         holds the open stream, so a cancelled request can still be counted."""
+        timing.mark("server", f"AI request sent to {self._model} ({len(params['messages'])} messages)")
         if on_text is None:
-            return await self._client.beta.messages.create(**params)
-        async with self._client.beta.messages.stream(**params) as stream:
-            live.append(stream)
-            async for event in stream:
-                if event.type == "text" and event.text:
-                    await on_text(event.text)
-            live.remove(stream)
-            return await stream.get_final_message()
+            response = await self._client.beta.messages.create(**params)
+        else:
+            async with self._client.beta.messages.stream(**params) as stream:
+                live.append(stream)
+                async for event in stream:
+                    if event.type == "text" and event.text:
+                        await on_text(event.text)
+                live.remove(stream)
+                response = await stream.get_final_message()
+        if timing.ENABLED:
+            u = response.usage
+            timing.mark("server", f"AI request done: {u.input_tokens} prompt tokens, {u.output_tokens} "
+                                  f"answer tokens, stop: {response.stop_reason}")
+        return response
 
     async def generate(
         self,
