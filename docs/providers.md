@@ -1,0 +1,112 @@
+# Swapping components (providers)
+
+Every part of the assistant is a **provider** that you choose in `secure.config`.
+Switching never needs a code change: edit the `provider = "..."` line and that
+provider's options table, then restart.
+
+```toml
+[stt]
+provider = "groq"          # was "deepgram"
+
+[stt.groq]
+model = "whisper-large-v3-turbo"
+api_key_env = "GROQ_API_KEY"   # the key itself goes in .env
+```
+
+Built-in providers are imported only when selected. A package that a provider
+needs (e.g. `faster-whisper`) only has to be installed if you use that provider.
+
+## What you can swap
+
+| Component | Section | Working | Placeholder (fill in to use) |
+|---|---|---|---|
+| AI model | `[llm]` | `claude`, `ollama` (local), `openai_compatible` (OpenAI, Groq, OpenRouter, LM Studio, llama.cpp, vLLM), `echo` (test) | `gemini` |
+| Speech-to-text | `[stt]` | `deepgram`, `openai`, `groq`, `google_web` (free), `faster_whisper` (local) | `assemblyai`, `speechmatics`, `gladia`, `google_cloud`, `azure`, `elevenlabs` |
+| Text-to-speech | `[tts]` | `openai`, `none` (Pi speaks offline) | `elevenlabs`, `google_cloud`, `azure`, `piper` (local) |
+| Notifications | `[notify]` | `telegram`, `console` | `whatsapp` |
+| Wake word (Pi) | `[client.wake_word]` | `custom_cnn` (your trained model), `keyboard` (press Enter) | `openwakeword`, `porcupine` |
+| Recorder (Pi) | `[client.recorder]` | `silero_vad`, `fixed_duration` | |
+| Speaker (Pi) | `[client.player]` | `sounddevice`, `none` | |
+| Offline voice (Pi) | `[client.fallback_voice]` | `pyttsx3`, `print` | |
+
+"Working" providers are implemented. `claude`, `ollama`, `openai_compatible`
+and `echo` are covered by the test suite. The cloud speech providers follow
+each service's documented API but haven't been tested against the live
+services from this repo, so run `python -m tools.check_setup` after switching.
+
+### Common switches
+
+**A local LLM instead of Claude** (no API cost; needs a VPS with enough RAM):
+
+```bash
+curl -fsSL https://ollama.com/install.sh | sh && ollama pull llama3.2
+```
+```toml
+[llm]
+provider = "ollama"
+```
+
+**Gemini, before its placeholder is written**: Gemini has an
+OpenAI-compatible endpoint, so this works today:
+
+```toml
+[llm]
+provider = "openai_compatible"
+
+[llm.openai_compatible]
+base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+model = "gemini-2.5-flash"
+api_key_env = "GEMINI_API_KEY"
+```
+
+**Free speech-to-text with no key**: `provider = "google_web"`. This is the same
+unofficial Google API `plugins/sst.py` used. It's fine for personal use but
+rate-limited.
+
+**Testing the Pi without a trained wake word**: on the Pi, set
+`[client.wake_word] provider = "keyboard"` and press Enter to talk.
+
+## Filling in a placeholder
+
+Each placeholder file (e.g. `server/providers/stt/assemblyai.py`) has a TODO
+list at the top. Implement the methods, then remove `Placeholder` from the
+class's bases. Until then, selecting it stops the program at startup with a
+message naming the file.
+
+## Writing your own provider
+
+1. Write a class with the methods of the interface below. Its `__init__`
+   keyword arguments are its config options.
+2. If it needs the server's shared HTTP client, add an `http` parameter and
+   it will be passed in. Read secrets with
+   `core.config.require_env("MY_KEY_ENV", "what it's for")`.
+3. Select it in one of two ways:
+   - Add it to the registry in `server/providers/__init__.py` or
+     `pi_client/providers/__init__.py` to use a short name, or
+   - Point at it directly without touching this repo:
+     ```toml
+     [stt]
+     provider = "my_stt:MySTT"     # module:Class, importable from the repo root
+
+     [stt.options]                 # passed to MySTT(**options)
+     language = "en"
+     ```
+
+### Interfaces
+
+Each folder's `base.py` is the authoritative definition.
+
+| Component | Method(s) | Contract |
+|---|---|---|
+| AI model | `async generate(system, messages) -> LLMReply` | `messages` alternate user/assistant `{"role", "content"}`; return `LLMReply(text)` or `LLMReply("", refused=True)`; raise on failure |
+| Speech-to-text | `async transcribe(wav_bytes) -> str` | 16 kHz mono WAV in; `""` if nothing was said |
+| Text-to-speech | `async synthesize(text) -> bytes \| None` | WAV bytes, or `None` to let the Pi speak offline |
+| Notifications | `async send(text) -> None` | raise on failure |
+| Wake word | `start(on_detected)`, `stop()` | `start` returns at once and listens in the background; `stop` releases the mic and is safe to call twice |
+| Recorder | `record() -> bytes \| None` | blocks; WAV bytes, or `None` if nothing was said |
+| Speaker | `play_wav(wav)`, `play_cue(name)` | cue names: `listening`, `done`, `error` |
+| Offline voice | `speak(text)` | must not raise |
+
+Memory, the system prompt and timekeeping live in `server/agent.py` and work
+the same with every AI model. A new LLM provider only has to send messages
+and return text.

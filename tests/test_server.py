@@ -1,145 +1,128 @@
-"""Server tests with fake STT/TTS/Claude, so they run without API keys."""
+"""Server tests with fake providers, so they run without API keys."""
 
 from __future__ import annotations
-
-from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from core.registry import ConfigError
 from server.agent import ERROR_REPLY, FALLBACK_REPLY, Agent, Conversation
 from server.app import create_app
-from server.config import ConfigError, Settings
+from server.components import Components
+from server.settings import ServerSettings
+from tests.conftest import TOKEN
+from tests.fakes import FakeLLM, FakeNotifier, FakeSTT, FakeTTS
 
-TOKEN = "t" * 40
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 
 
-def make_settings(**overrides) -> Settings:
-    values = dict(assistant_token=TOKEN, deepgram_api_key="dg", openai_api_key="oa")
-    values.update(overrides)
-    return Settings(**values)
+def make_settings(**overrides) -> ServerSettings:
+    return ServerSettings(**{"assistant_token": TOKEN, **overrides})
 
 
-class FakeSTT:
-    def __init__(self, text: str = "what time is it") -> None:
-        self.text = text
-        self.calls: list[bytes] = []
-
-    async def transcribe(self, wav_bytes: bytes) -> str:
-        self.calls.append(wav_bytes)
-        return self.text
-
-
-class FakeTTS:
-    async def synthesize(self, text: str) -> bytes:
-        return b"RIFF" + text.encode()
-
-
-class FakeMessages:
-    def __init__(self, text: str = "It is noon.", stop_reason: str = "end_turn") -> None:
-        self.text = text
-        self.stop_reason = stop_reason
-        self.requests: list[dict] = []
-
-    async def create(self, **kwargs):
-        self.requests.append(kwargs)
-        return SimpleNamespace(
-            stop_reason=self.stop_reason,
-            content=[SimpleNamespace(type="thinking"), SimpleNamespace(type="text", text=self.text)],
-        )
-
-
-def fake_claude(messages: FakeMessages):
-    return SimpleNamespace(beta=SimpleNamespace(messages=messages))
+def make_app(settings=None, stt=None, tts=None, llm=None):
+    parts = Components(llm=llm or FakeLLM(), stt=stt or FakeSTT(), tts=tts or FakeTTS(), notifier=FakeNotifier())
+    return create_app(settings or make_settings(), parts), parts
 
 
 @pytest.fixture
-def client_and_fakes():
-    settings = make_settings()
-    stt, messages = FakeSTT(), FakeMessages()
-    app = create_app(settings, stt=stt, tts=FakeTTS(), agent=Agent(settings, fake_claude(messages)))
+def client_and_parts():
+    app, parts = make_app()
     with TestClient(app) as client:
-        yield client, stt, messages
+        yield client, parts
 
 
-def test_health(client_and_fakes):
-    client, _, _ = client_and_fakes
+def test_health(client_and_parts):
+    client, _ = client_and_parts
     assert client.get("/health").json() == {"status": "ok"}
 
 
 @pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer wrong"}, {"Authorization": TOKEN}])
-def test_rejects_bad_token(client_and_fakes, headers):
-    client, _, _ = client_and_fakes
+def test_rejects_bad_token(client_and_parts, headers):
+    client, _ = client_and_parts
     with pytest.raises(WebSocketDisconnect) as exc:
         with client.websocket_connect("/ws", headers=headers) as ws:
             ws.receive_json()
     assert exc.value.code == 1008
 
 
-def test_audio_turn(client_and_fakes):
-    client, stt, messages = client_and_fakes
+def test_audio_turn(client_and_parts):
+    client, parts = client_and_parts
     with client.websocket_connect("/ws", headers=AUTH) as ws:
         ws.send_bytes(b"RIFFfakewav")
         assert ws.receive_json() == {"type": "transcript", "text": "what time is it"}
         assert ws.receive_json() == {"type": "reply", "text": "It is noon.", "audio": True}
         assert ws.receive_bytes() == b"RIFFIt is noon."
-    assert stt.calls == [b"RIFFfakewav"]
-    request = messages.requests[0]
-    assert request["model"] == "claude-opus-5-5"
-    assert request["output_config"] == {"effort": "low"}
-    assert request["messages"][-1]["content"].endswith("] what time is it")
+    assert parts.stt.calls == [b"RIFFfakewav"]
+    system, messages = parts.llm.calls[0]
+    assert "voice assistant" in system
+    assert messages[-1]["content"].endswith("] what time is it")
 
 
-def test_text_turn_remembers_conversation(client_and_fakes):
-    client, _, messages = client_and_fakes
+def test_text_turn_remembers_conversation(client_and_parts):
+    client, parts = client_and_parts
     with client.websocket_connect("/ws", headers=AUTH) as ws:
         for text in ("hello", "and again"):
             ws.send_json({"type": "text", "text": text})
             assert ws.receive_json()["type"] == "reply"
             ws.receive_bytes()
-    second = messages.requests[1]["messages"]
+    second = parts.llm.calls[1][1]
     assert [m["role"] for m in second] == ["user", "assistant", "user"]
     assert second[1]["content"] == "It is noon."
 
 
+def test_text_only_tts():
+    class SilentTTS:
+        async def synthesize(self, text):
+            return None
+
+    app, _ = make_app(tts=SilentTTS())
+    with TestClient(app) as client, client.websocket_connect("/ws", headers=AUTH) as ws:
+        ws.send_json({"type": "text", "text": "hi"})
+        assert ws.receive_json() == {"type": "reply", "text": "It is noon.", "audio": False}
+
+
 def test_empty_transcript():
-    settings = make_settings()
-    app = create_app(settings, stt=FakeSTT(""), tts=FakeTTS(), agent=Agent(settings, fake_claude(FakeMessages())))
+    app, _ = make_app(stt=FakeSTT(""))
     with TestClient(app) as client, client.websocket_connect("/ws", headers=AUTH) as ws:
         ws.send_bytes(b"RIFF")
         assert ws.receive_json() == {"type": "empty"}
 
 
 def test_oversized_audio_rejected():
-    settings = make_settings(max_audio_bytes=10)
-    stt = FakeSTT()
-    app = create_app(settings, stt=stt, tts=FakeTTS(), agent=Agent(settings, fake_claude(FakeMessages())))
+    app, parts = make_app(settings=make_settings(max_audio_bytes=10))
     with TestClient(app) as client, client.websocket_connect("/ws", headers=AUTH) as ws:
         ws.send_bytes(b"x" * 11)
         assert ws.receive_json()["type"] == "error"
-    assert stt.calls == []
+    assert parts.stt.calls == []
 
 
-def test_bad_json(client_and_fakes):
-    client, _, _ = client_and_fakes
+def test_bad_json(client_and_parts):
+    client, _ = client_and_parts
     with client.websocket_connect("/ws", headers=AUTH) as ws:
         ws.send_text("not json")
         assert ws.receive_json() == {"type": "error", "message": "Invalid JSON."}
 
 
 async def test_refusal_returns_fallback_and_is_not_remembered():
-    settings = make_settings()
-    agent = Agent(settings, fake_claude(FakeMessages(stop_reason="refusal")))
+    agent = Agent(FakeLLM(refused=True), make_settings())
     conversation = agent.new_conversation()
     assert await agent.reply(conversation, "something") == FALLBACK_REPLY
     assert conversation.messages == []
 
 
-async def test_empty_answer_is_an_error():
-    agent = Agent(make_settings(), fake_claude(FakeMessages(text="")))
+@pytest.mark.parametrize("llm", [FakeLLM(text=""), FakeLLM(fail=True)])
+async def test_model_failure_is_spoken_apology(llm):
+    agent = Agent(llm, make_settings())
     assert await agent.reply(agent.new_conversation(), "hi") == ERROR_REPLY
+
+
+async def test_custom_system_prompt():
+    llm = FakeLLM()
+    agent = Agent(llm, make_settings(system_prompt="Be a pirate."))
+    await agent.reply(agent.new_conversation(), "hi")
+    assert llm.calls[0][0] == "Be a pirate."
 
 
 def test_history_is_trimmed_and_resets_when_idle():
@@ -157,6 +140,4 @@ def test_settings_validation():
         make_settings(assistant_token="short").validate()
     with pytest.raises(ConfigError):
         make_settings(timezone="Mars/Base").validate()
-    with pytest.raises(ConfigError):
-        make_settings(stt_provider="deepgram", deepgram_api_key=None).validate()
-    make_settings(stt_provider="openai", deepgram_api_key=None).validate()
+    make_settings(timezone="Asia/Kolkata").validate()

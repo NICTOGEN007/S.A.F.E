@@ -17,28 +17,38 @@ Raspberry Pi (pi_client/)                     VPS (server/)
 The wake word runs on the Pi, so no audio leaves your home until it triggers.
 API keys live only on the VPS. The Pi only holds the shared `ASSISTANT_TOKEN`.
 
+**Every component is swappable** (AI model, speech-to-text, text-to-speech, wake
+word, ...) from `secure.config`. See [providers.md](providers.md). Secrets go in
+`.env`; `secure.config` holds no secrets.
+
 | Path | What it is |
 |---|---|
+| `secure.config` | Chooses every provider and its options |
+| `core/` | Config loader and the provider registry |
 | `server/app.py` | FastAPI WebSocket server; the wire protocol is documented at the top |
-| `server/agent.py` | Claude call, voice-style system prompt, short-term memory |
-| `server/stt.py`, `server/tts.py` | Cloud speech providers |
+| `server/agent.py` | Voice-style system prompt, short-term memory; works with any AI model |
+| `server/providers/` | AI model, speech-to-text, text-to-speech and notification providers |
 | `pi_client/main.py` | Wake word → record → send → play loop |
+| `pi_client/providers/` | Wake word, recorder, speaker and offline-voice providers |
 | `pi_client/connection.py` | Auto-reconnecting WebSocket |
-| `tools/check_setup.py` | Verifies every API key (Phase 0) |
+| `tools/check_setup.py` | Tests the configured providers (Phase 0) |
 | `tools/text_client.py` | Talk to the server without a Pi |
 | `deploy/` | systemd units and Caddy (TLS) config |
 
 ## Phase 0: accounts and keys
 
-1. **Anthropic**: create an API key at console.anthropic.com.
-2. **Speech-to-text**: either a Deepgram key (`STT_PROVIDER=deepgram`), or reuse
-   OpenAI (`STT_PROVIDER=openai`).
-3. **OpenAI**: an API key for text-to-speech.
+Get keys only for the providers you choose in `secure.config`. The defaults are:
+
+1. **Anthropic** (`[llm] provider = "claude"`): create an API key at console.anthropic.com.
+2. **Deepgram** (`[stt] provider = "deepgram"`): an API key. Alternatives: `openai`,
+   `groq`, or `google_web` (free, no key).
+3. **OpenAI** (`[tts] provider = "openai"`): an API key for text-to-speech.
 4. **Telegram bot** (used for reminders in Phase 2):
    - Message `@BotFather` and send `/newbot`. That gives you `TELEGRAM_BOT_TOKEN`.
    - Send your new bot any message.
    - Open `https://api.telegram.org/bot<TOKEN>/getUpdates` and copy
      `message.chat.id`. That is your `TELEGRAM_CHAT_ID`.
+   - Set `[notify] provider = "telegram"` in `secure.config`.
 5. **Domain**: point a DNS A record (e.g. `assistant.yourdomain.com`) at the VPS.
    TLS needs a domain. A free subdomain from DuckDNS works too.
 
@@ -54,11 +64,12 @@ ufw allow OpenSSH && ufw allow 80,443/tcp && ufw enable
 # Code and dependencies
 git clone <this repo> /opt/secure && cd /opt/secure
 python3 -m venv venv && venv/bin/pip install -r server/requirements.txt
-cp .env.example .env && chmod 600 .env   # fill in the server section
+cp .env.example .env && chmod 600 .env   # fill in the keys your providers need
+nano secure.config                       # set timezone; pick providers
 chown -R secure:secure /opt/secure
 
 # Check the keys before going further
-sudo -u secure venv/bin/python -m tools.check_setup
+sudo -u secure venv/bin/python -m tools.check_setup            # add --notify to test Telegram
 
 # Run it
 cp deploy/secure-server.service /etc/systemd/system/
@@ -85,7 +96,8 @@ venv/bin/python -m tools.text_client --wav some_recording.wav   # tests speech-t
 sudo apt install -y python3-venv libportaudio2 libsndfile1 espeak-ng
 git clone <this repo> ~/S.E.C.U.R.E && cd ~/S.E.C.U.R.E
 python3 -m venv venv && venv/bin/pip install -r pi_client/requirements.txt
-cp .env.example .env && chmod 600 .env   # fill in ASSISTANT_TOKEN and the Pi section
+cp .env.example .env && chmod 600 .env   # the Pi only needs ASSISTANT_TOKEN
+nano secure.config                       # [client] server_url = "wss://your-domain/ws"
 
 # Train your wake word on the Pi's own mic (see README), if you haven't already:
 venv/bin/python plugins/wake_word.py record positive 25
@@ -98,7 +110,8 @@ sudo systemctl daemon-reload && sudo systemctl enable --now secure-pi
 ```
 
 Train the wake word with the Pi's own microphone, in the room where it will
-live. A model trained on a different mic usually detects poorly.
+live. A model trained on a different mic usually detects poorly. Until it's trained,
+set `[client.wake_word] provider = "keyboard"` and press Enter to talk.
 
 ## What you'll hear
 
@@ -111,11 +124,15 @@ live. A model trained on a different mic usually detects poorly.
 
 ## Tuning
 
-- **Wake word false triggers or misses**: `DETECTION_THRESHOLD` in
-  `plugins/wake_word.py`. Recording more negative samples (TV, talking) helps most.
-- **Cuts you off, or waits too long**: `PAUSE_THRESHOLD` and `VAD_THRESHOLD` in
-  `plugins/sst.py`. The Pi client uses the same values.
-- **Slow replies**: keep `CLAUDE_EFFORT=low`. Each turn is roughly speech-to-text,
+All of these are in `secure.config`:
+
+- **Wake word false triggers or misses**: `threshold` in
+  `[client.wake_word.custom_cnn]`. Recording more negative samples (TV, talking)
+  helps most.
+- **Cuts you off, or waits too long**: `pause_s` and `vad_threshold` in
+  `[client.recorder.silero_vad]`.
+- **Slow replies**: keep `effort = "low"` in `[llm.claude]`, or try a faster
+  speech-to-text such as `groq`. Each turn is roughly speech-to-text,
   then Claude, then text-to-speech, so expect 3–5 seconds in this first version.
 
 ## Security notes
@@ -123,8 +140,8 @@ live. A model trained on a different mic usually detects poorly.
 - `ASSISTANT_TOKEN` is compared in constant time, and wrong tokens are rejected
   before the WebSocket opens. Rotate it by changing both `.env` files.
 - Recordings are processed in memory and never written to disk on the server.
-- Recordings over `MAX_AUDIO_BYTES` (5 MB) are rejected.
-- Claude requests use server-side refusal fallbacks
+- Recordings over `max_audio_bytes` (5 MB) are rejected.
+- With the `claude` provider, requests use server-side refusal fallbacks
   (`server-side-fallback-2026-07-01`). If Claude declines a request, it is
   retried on a fallback model rather than failing outright.
 

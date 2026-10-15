@@ -7,6 +7,11 @@ your trained wake word and records your command. A VPS transcribes it, asks
 Claude, and sends back a spoken reply. Setup, deployment and the protocol are in
 [docs/remote-assistant.md](docs/remote-assistant.md).
 
+Every component (AI model, speech-to-text, text-to-speech, wake word, speaker)
+is swappable from [`secure.config`](secure.config). For example, you can use a
+local LLM via Ollama instead of Claude, or Groq/OpenAI/Google instead of Deepgram.
+See [docs/providers.md](docs/providers.md).
+
 ```bash
 python -m tools.check_setup          # VPS: verify API keys
 python -m tools.text_client "hello"  # VPS: talk to the server without a Pi

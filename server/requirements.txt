@@ -1,5 +1,11 @@
-anthropic>=1.14,<2
+# Core
 fastapi>=0.115
 uvicorn[standard]>=0.30
 httpx>=0.27
 python-dotenv>=1.0
+tomli>=2.0; python_version < "3.11"
+# AI model: claude
+anthropic>=1.14,<2
+# Optional, only for the provider you select in secure.config:
+#   stt = google_web       -> SpeechRecognition
+#   stt = faster_whisper   -> faster-whisper soundfile

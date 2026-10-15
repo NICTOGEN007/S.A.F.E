@@ -14,8 +14,9 @@ import json
 import os
 import sys
 
-from dotenv import load_dotenv
 from websockets.sync.client import connect
+
+from core.config import load_config, section
 
 
 def ask(ws, payload: str | bytes, out_path: str) -> None:
@@ -41,17 +42,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("text", nargs="?", help="what to say (omit for an interactive prompt)")
     parser.add_argument("--wav", help="send this WAV file as if it were spoken")
-    parser.add_argument("--url", help="server URL (default: ASSISTANT_SERVER_URL or ws://127.0.0.1:8765/ws)")
+    parser.add_argument("--url", default="ws://127.0.0.1:8765/ws", help="server URL (default: the local server)")
     parser.add_argument("--out", default="reply.wav", help="where to save the spoken reply")
     args = parser.parse_args()
 
-    load_dotenv(".env", override=False)
-    url = args.url or os.environ.get("ASSISTANT_SERVER_URL") or "ws://127.0.0.1:8765/ws"
-    token = os.environ.get("ASSISTANT_TOKEN")
+    config = load_config()
+    token = os.environ.get(section(config, "server").get("token_env", "ASSISTANT_TOKEN"))
     if not token:
-        sys.exit("Set ASSISTANT_TOKEN (see .env.example).")
+        sys.exit("Set ASSISTANT_TOKEN in .env (see .env.example).")
 
-    with connect(url, additional_headers={"Authorization": f"Bearer {token}"}, max_size=16 * 1024 * 1024) as ws:
+    with connect(args.url, additional_headers={"Authorization": f"Bearer {token}"}, max_size=16 * 1024 * 1024) as ws:
         if args.wav:
             with open(args.wav, "rb") as f:
                 ask(ws, f.read(), args.out)

@@ -27,10 +27,10 @@ from contextlib import asynccontextmanager
 import httpx
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, status
 
+from core.config import load_config
 from server.agent import Agent, Conversation
-from server.config import Settings, load_settings
-from server.stt import SpeechToText, build_stt
-from server.tts import TextToSpeech, build_tts
+from server.components import Components, build_components
+from server.settings import ServerSettings
 
 log = logging.getLogger(__name__)
 
@@ -44,17 +44,18 @@ def _authorized(websocket: WebSocket, token: str) -> bool:
 
 
 def create_app(
-    settings: Settings | None = None,
-    stt: SpeechToText | None = None,
-    tts: TextToSpeech | None = None,
-    agent: Agent | None = None,
+    settings: ServerSettings | None = None,
+    components: Components | None = None,
 ) -> FastAPI:
+    """Build the server from secure.config, or from the given pieces (tests)."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    settings = settings or load_settings()
     http = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=5.0))
-    stt = stt or build_stt(settings, http)
-    tts = tts or build_tts(settings, http)
-    agent = agent or Agent(settings)
+    if settings is None or components is None:
+        config = load_config()
+        settings = settings or ServerSettings.from_config(config)
+        components = components or build_components(config, http)
+    stt, tts = components.stt, components.tts
+    agent = Agent(components.llm, settings)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -73,8 +74,8 @@ def create_app(
         except Exception:
             log.exception("Text-to-speech failed")
             audio = None
-        await websocket.send_json({"type": "reply", "text": text, "audio": audio is not None})
-        if audio is not None:
+        await websocket.send_json({"type": "reply", "text": text, "audio": bool(audio)})
+        if audio:
             await websocket.send_bytes(audio)
 
     async def handle_audio(websocket: WebSocket, conversation: Conversation, wav: bytes) -> None:

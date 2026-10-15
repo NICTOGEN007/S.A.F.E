@@ -1,4 +1,6 @@
-"""The assistant's brain: sends what you said to Claude and returns a spoken reply."""
+"""The assistant's brain: memory, prompt and timekeeping around whichever AI
+model is configured. Knows nothing about Claude, Gemini or local models —
+those are providers in server/providers/llm/."""
 
 from __future__ import annotations
 
@@ -7,14 +9,13 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 
-import anthropic
-
-from server.config import Settings
+from server.providers.llm.base import LLMProvider
+from server.settings import ServerSettings
 
 log = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = """\
-You are S.E.C.U.R.E, a personal voice assistant. Everything you write is \
+You are {name}, a personal voice assistant. Everything you write is \
 converted to speech and played through a small speaker, so:
 - Answer in one to three short sentences unless the user asks for more detail.
 - Use plain spoken English: no markdown, bullet points, headings, emoji, URLs or code.
@@ -52,9 +53,10 @@ class Conversation:
 
 
 class Agent:
-    def __init__(self, settings: Settings, client: anthropic.AsyncAnthropic | None = None) -> None:
+    def __init__(self, llm: LLMProvider, settings: ServerSettings) -> None:
+        self._llm = llm
         self._settings = settings
-        self._client = client or anthropic.AsyncAnthropic()
+        self._system = settings.system_prompt or SYSTEM_PROMPT.format(name=settings.assistant_name)
 
     def new_conversation(self) -> Conversation:
         return Conversation(
@@ -70,27 +72,14 @@ class Agent:
         conversation.touch()
         stamped = f"{self._now_prefix()} {user_text}"
         messages = conversation.messages + [{"role": "user", "content": stamped}]
-
         try:
-            response = await self._client.beta.messages.create(
-                model=self._settings.claude_model,
-                max_tokens=16000,
-                system=SYSTEM_PROMPT,
-                messages=messages,
-                output_config={"effort": self._settings.claude_effort},
-                # Retry a declined request on a fallback model instead of failing.
-                betas=["server-side-fallback-2026-07-01"],
-                fallbacks="default",
-            )
-        except anthropic.APIError as exc:
-            log.error("Claude request failed: %s", exc)
+            result = await self._llm.generate(self._system, messages)
+        except Exception:
+            log.exception("AI model request failed")
             return ERROR_REPLY
-
-        if response.stop_reason == "refusal":
+        if result.refused:
             return FALLBACK_REPLY
-
-        text = " ".join(b.text for b in response.content if b.type == "text").strip()
-        if not text:
+        if not result.text:
             return ERROR_REPLY
-        conversation.add_turn(stamped, text)
-        return text
+        conversation.add_turn(stamped, result.text)
+        return result.text
