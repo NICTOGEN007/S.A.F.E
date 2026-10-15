@@ -44,6 +44,8 @@ import contextlib
 import hmac
 import json
 import logging
+import os
+import time
 from contextlib import asynccontextmanager
 
 import httpx
@@ -95,7 +97,12 @@ def create_app(
     budget: Budget | None = None,
 ) -> FastAPI:
     """Build the server from secure.config, or from the given pieces (tests)."""
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    # SECURE_LOG_LEVEL=DEBUG (./start.sh --debug) shows each request and step.
+    level = os.environ.get("SECURE_LOG_LEVEL", "INFO").upper()
+    logging.basicConfig(level=getattr(logging, level, logging.INFO),
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    for noisy in ("httpcore", "websockets", "asyncio", "multipart", "urllib3"):
+        logging.getLogger(noisy).setLevel(max(logging.INFO, logging.getLogger(noisy).level))
     http = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=5.0))
     if settings is None or components is None:
         config = load_config()
@@ -151,12 +158,15 @@ def create_app(
     async def answer(device: Device, text: str) -> None:
         """Run the agent and speak its answer: sentence by sentence as it's
         written when streaming is on, otherwise all at once."""
+        log.debug("Asking the AI: %r", text)
         if not settings.stream_replies:
             await send_reply(device, await agent.reply(text))
             return
         speaker = ReplySpeaker(device, tts, on_synthesized=lambda sentence: record("tts", tts_name, sentence))
+        started = time.monotonic()
         try:
-            await agent.reply(text, on_text=speaker.feed)
+            answer_text = await agent.reply(text, on_text=speaker.feed)
+            log.debug("AI answered in %.2fs: %r", time.monotonic() - started, answer_text)
             await speaker.finish()
         finally:
             await speaker.cancel()  # no-op once finished; stops speech if interrupted
@@ -182,12 +192,14 @@ def create_app(
             return
         if await refuse_if_over_budget(device):
             return
+        started = time.monotonic()
         try:
             text = await stt.transcribe(wav)
         except Exception:
             log.exception("Speech-to-text failed")
             await device.send_json({"type": "error", "message": "Speech-to-text failed."})
             return
+        log.debug("Heard in %.2fs: %r", time.monotonic() - started, text)
         await record("stt", stt_name, wav)
         await respond(device, text)
 
@@ -229,8 +241,9 @@ def create_app(
             log.exception("Speech-to-text failed")
             await device.send_json({"type": "error", "message": "Speech-to-text failed."})
             return
+        seconds = sum(map(len, received)) / (2 * sample_rate)
+        log.debug("Heard (streamed, %.1fs of audio): %r", seconds, text)
         if budget is not None:
-            seconds = sum(map(len, received)) / (2 * sample_rate)
             try:
                 await budget.record_stt_seconds(stt_name, seconds)
             except Exception:

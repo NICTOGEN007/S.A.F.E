@@ -49,6 +49,8 @@ class ToolRunner:
         except Exception as exc:  # e.g. a memory file with a syntax error, a search API outage
             log.exception("Tool %s failed", name)
             return ToolResult(f"Error: {exc}", is_error=True)
-        # Log the tool name only, not its arguments: they contain personal data.
+        # Log the tool name only, not its arguments: they contain personal
+        # data. Debug logging (opt-in) shows everything.
         log.info("Tool %s ran", name)
+        log.debug("Tool %s %s -> %r", name, args, text)
         return ToolResult(text)

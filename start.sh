@@ -6,6 +6,10 @@
 #   ./start.sh --check    run tools.check_setup first
 #   ./start.sh --text     server + type instead of talking
 #   ./start.sh --server   server only (e.g. when the client runs on a Pi)
+#   ./start.sh --debug    detailed server log: what was heard, answered, timings
+#
+# To try one part on its own (AI model, speech-to-text, text-to-speech...),
+# see python -m tools.debug --help.
 #
 # Server output goes to data/logs/server.log. Override the address with
 # SECURE_HOST / SECURE_PORT (the client's server_url in secure.config must match).
@@ -25,7 +29,8 @@ for arg in "$@"; do
         --check) check=1 ;;
         --text) mode="text" ;;
         --server) mode="server" ;;
-        -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+        --debug) export SECURE_LOG_LEVEL=DEBUG ;;
+        -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
         *) echo "Unknown option: $arg (see --help)"; exit 1 ;;
     esac
 done

@@ -73,6 +73,9 @@ python -m tools.text_client "what's my favourite colour?"
 The timings show how quickly the first sentence arrives. On a GPU expect
 well under a second; on a CPU, a few seconds.
 
+To try the model without the server (and see its tool calls and token
+counts), use `python -m tools.debug llm`; see [debugging.md](debugging.md).
+
 ## Starting everything
 
 On a single machine, `./start.sh` starts the server in the background and the

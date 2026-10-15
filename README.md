@@ -29,7 +29,11 @@ python -m tools.check_setup          # VPS: verify API keys
 python -m tools.text_client "hello"  # VPS: talk to the server without a Pi
 python -m tools.usage                # VPS: what it has cost so far
 python -m pi_client.main             # Pi: run the voice client
+python -m tools.debug llm "hi"       # try one part alone: llm, stt, tts, search, mic, speaker, wake
 ```
+
+Something not working? [docs/debugging.md](docs/debugging.md) shows how to test
+each part on its own.
 
 The fully offline mode below still works on its own with `python main.py`.
 

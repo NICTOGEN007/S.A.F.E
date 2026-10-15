@@ -12,6 +12,7 @@ import contextlib
 import io
 import logging
 import re
+import time
 import wave
 from typing import Awaitable, Callable
 
@@ -114,7 +115,9 @@ class ReplySpeaker:
     async def _speak_queue(self) -> None:
         while (sentence := await self._queue.get()) is not None:
             try:
+                started = time.monotonic()
                 audio = await self._tts.synthesize(sentence)
+                log.debug("Synthesized in %.2fs: %r", time.monotonic() - started, sentence)
             except Exception:
                 log.exception("Text-to-speech failed")
                 audio = None
