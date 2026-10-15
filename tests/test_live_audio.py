@@ -124,15 +124,8 @@ def test_bad_sample_rate(tmp_path, rate):
 # ---- Deepgram live API -------------------------------------------------------------------
 
 
-async def test_deepgram_live_protocol(monkeypatch):
-    from websockets.asyncio.server import serve
-
-    for var in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
-        monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv("DEEPGRAM_API_KEY", "dg-key")
-    seen = {"audio": b""}
-
-    async def fake_deepgram(ws):
+def fake_deepgram_server(seen, supports_finalize=True):
+    async def handler(ws):
         seen["path"] = ws.request.path
         seen["auth"] = ws.request.headers["Authorization"]
         async for message in ws:
@@ -140,25 +133,56 @@ async def test_deepgram_live_protocol(monkeypatch):
                 seen["audio"] += message
                 await ws.send(json.dumps({"type": "Results", "is_final": False,
                                           "channel": {"alternatives": [{"transcript": "remind"}]}}))
-            elif json.loads(message)["type"] == "CloseStream":
-                for text in ("Remind me to call mum", "at five."):
-                    await ws.send(json.dumps({"type": "Results", "is_final": True,
-                                              "channel": {"alternatives": [{"transcript": text}]}}))
-                await ws.send(json.dumps({"type": "Metadata"}))
-                await ws.close()
+                continue
+            kind = json.loads(message)["type"]
+            seen.setdefault("control", []).append(kind)
+            if kind == "Finalize" and supports_finalize:
+                await ws.send(json.dumps({"type": "Results", "is_final": True,
+                                          "channel": {"alternatives": [{"transcript": "Remind me to call mum"}]}}))
+                await ws.send(json.dumps({"type": "Results", "is_final": True, "from_finalize": True,
+                                          "channel": {"alternatives": [{"transcript": "at five."}]}}))
+            elif kind == "CloseStream":
+                seen["closed"] = True
+                if not supports_finalize:
+                    for text in ("Remind me to call mum", "at five."):
+                        await ws.send(json.dumps({"type": "Results", "is_final": True,
+                                                  "channel": {"alternatives": [{"transcript": text}]}}))
+                    await ws.send(json.dumps({"type": "Metadata"}))
+                    await ws.close()
+    return handler
 
-    async with serve(fake_deepgram, "127.0.0.1", 0) as server:
+
+@pytest.mark.parametrize("supports_finalize", [True, False])
+async def test_deepgram_live_protocol(monkeypatch, supports_finalize):
+    from websockets.asyncio.server import serve
+
+    for var in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("DEEPGRAM_API_KEY", "dg-key")
+    seen = {"audio": b""}
+
+    async with serve(fake_deepgram_server(seen, supports_finalize), "127.0.0.1", 0) as server:
         port = server.sockets[0].getsockname()[1]
-        stt = STT.create("deepgram", {"ws_url": f"ws://127.0.0.1:{port}/v1/listen"}, http=None)
+        stt = STT.create("deepgram", {"ws_url": f"ws://127.0.0.1:{port}/v1/listen", "finalize_timeout_s": 0.3},
+                         http=None)
 
         async def audio():
             for _ in range(3):
                 yield CHUNK
                 await asyncio.sleep(0.01)
 
+        started = asyncio.get_running_loop().time()
         text = await stt.transcribe_stream(audio(), 16000)
+        took = asyncio.get_running_loop().time() - started
+        for _ in range(50):  # the connection is closed in the background
+            if seen.get("closed"):
+                break
+            await asyncio.sleep(0.02)
 
     assert text == "Remind me to call mum at five."
+    assert seen["control"] == ["Finalize", "CloseStream"] and seen.get("closed")
+    if supports_finalize:
+        assert took < 0.3  # didn't wait for the connection to close
     assert seen["auth"] == "Token dg-key" and seen["audio"] == CHUNK * 3
     query = parse_qs(urlparse(seen["path"]).query)
     assert query["encoding"] == ["linear16"] and query["sample_rate"] == ["16000"]
