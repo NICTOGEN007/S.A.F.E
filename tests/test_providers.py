@@ -50,7 +50,7 @@ def test_shipped_config_only_names_known_providers():
 PLACEHOLDERS = [
     (LLM, "gemini"), (STT, "assemblyai"), (STT, "speechmatics"), (STT, "gladia"),
     (STT, "google_cloud"), (STT, "azure"), (STT, "elevenlabs"), (TTS, "elevenlabs"),
-    (TTS, "google_cloud"), (TTS, "azure"), (TTS, "piper"), (NOTIFY, "whatsapp"),
+    (TTS, "google_cloud"), (TTS, "azure"), (NOTIFY, "whatsapp"),
     (WAKE_WORD, "openwakeword"), (WAKE_WORD, "porcupine"),
 ]
 
@@ -185,3 +185,64 @@ def test_pi_components_from_config(tmp_path):
     parts = build_client_components(config)
     assert type(parts.wake_word).__name__ == "KeyboardWakeWord"
     assert type(parts.recorder).__name__ == "FixedDurationRecorder"
+
+
+# ---- Piper (local text-to-speech) --------------------------------------------------------
+
+
+class FakePiperVoice:
+    """Stands in for a downloaded Piper voice: writes 0.1 s of silence."""
+
+    def __init__(self):
+        self.texts, self.configs = [], []
+
+    def synthesize_wav(self, text, wav_file, syn_config=None):
+        self.texts.append(text)
+        self.configs.append(syn_config)
+        wav_file.setnchannels(1)
+        wav_file.setsampwidth(2)
+        wav_file.setframerate(22050)
+        wav_file.writeframes(b"\0\0" * 2205)
+
+
+@pytest.fixture
+def fake_piper(monkeypatch):
+    piper = pytest.importorskip("piper")
+    import piper.download_voices
+
+    voice, loaded, downloads = FakePiperVoice(), [], []
+    monkeypatch.setattr(piper.PiperVoice, "load", staticmethod(lambda path, **kw: loaded.append(path) or voice))
+
+    def download_voice(name, directory, force_redownload=False):
+        downloads.append(name)
+        (directory / f"{name}.onnx").write_bytes(b"model")
+        (directory / f"{name}.onnx.json").write_text("{}")
+
+    monkeypatch.setattr(piper.download_voices, "download_voice", download_voice)
+    return voice, loaded, downloads
+
+
+async def test_piper_downloads_voice_once_and_returns_wav(tmp_path, fake_piper):
+    import io
+    import wave
+
+    voice, loaded, downloads = fake_piper
+    options = {"voice": "en_GB-alan-medium", "voices_dir": str(tmp_path / "voices"), "speed": 1.25}
+    tts = TTS.create("piper", options)
+    TTS.create("piper", options)  # second start: already downloaded
+    assert downloads == ["en_GB-alan-medium"]
+    assert loaded[0] == tmp_path / "voices" / "en_GB-alan-medium.onnx"
+
+    audio = await tts.synthesize("Hello there.")
+    with wave.open(io.BytesIO(audio)) as w:
+        assert (w.getframerate(), w.getnframes()) == (22050, 2205)
+    assert voice.texts == ["Hello there."]
+    assert voice.configs[0].length_scale == pytest.approx(0.8)
+    assert await tts.synthesize("   ") is None
+
+
+def test_piper_missing_voice_without_download(tmp_path, fake_piper):
+    with pytest.raises(ConfigError, match="download_voices en_US-amy-medium"):
+        TTS.create("piper", {"voice": "en_US-amy-medium", "voices_dir": str(tmp_path), "auto_download": False})
+    with pytest.raises(ConfigError, match="not found"):
+        TTS.create("piper", {"voice": str(tmp_path / "custom.onnx")})

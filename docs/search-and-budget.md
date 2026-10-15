@@ -108,6 +108,7 @@ cache_write = 5.00
 deepgram = 0.0043
 
 [budget.prices.tts]       # per 1,000 characters
+piper = 0.0
 openai = 0.015
 
 [budget.prices.search]    # per search
@@ -127,7 +128,7 @@ builtin = 0.01
 |---|---|
 | Speech-to-text (5 s, Deepgram) | $0.0004 |
 | AI: about 3,000 input tokens (instructions, facts, today's chat) and 60 output tokens | about $0.013 |
-| Text-to-speech (150 characters, OpenAI) | $0.002 |
+| Text-to-speech (Piper, on your VPS) | free ($0.002 with OpenAI's voice) |
 | A web search, when needed | $0.01, plus about $0.02 for reading the results |
 
 So expect 1 to 2 cents a question, and 3 to 5 cents with a search. The input

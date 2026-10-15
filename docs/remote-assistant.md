@@ -7,10 +7,10 @@ it, asks Claude, and sends back a spoken reply.
 ```
 Raspberry Pi (pi_client/)                     VPS (server/)
 ┌──────────────────────────────┐   wss://    ┌─────────────────────────────┐
-│ wake word  (plugins/wake_word)│  ─ WAV ──▶  │ speech-to-text (Deepgram/   │
-│ record     (Silero VAD)       │             │   OpenAI)                   │
-│ play reply / chimes           │  ◀─ WAV ──  │ Claude (server/agent.py)    │
-└──────────────────────────────┘             │ text-to-speech (OpenAI)     │
+│ wake word  (plugins/wake_word)│  ─ WAV ──▶  │ speech-to-text (Deepgram)   │
+│ record     (Silero VAD)       │             │ Claude (server/agent.py)    │
+│ play reply / chimes           │  ◀─ WAV ──  │ text-to-speech (Piper,      │
+└──────────────────────────────┘             │   runs on the VPS)          │
                                              └─────────────────────────────┘
 ```
 
@@ -47,7 +47,10 @@ Get keys only for the providers you choose in `secure.config`. The defaults are:
 1. **Anthropic** (`[llm] provider = "claude"`): create an API key at console.anthropic.com.
 2. **Deepgram** (`[stt] provider = "deepgram"`): an API key. Alternatives: `openai`,
    `groq`, or `google_web` (free, no key).
-3. **OpenAI** (`[tts] provider = "openai"`): an API key for text-to-speech.
+3. **Text-to-speech** needs no key: Piper runs on the VPS for free
+   (`[tts] provider = "piper"`). Its voice (about 60 MB) downloads the first
+   time you run `check_setup` or start the server. To use OpenAI's more natural
+   paid voices instead, set `provider = "openai"` and add `OPENAI_API_KEY`.
 4. **Telegram bot** (used for reminders in Phase 2):
    - Message `@BotFather` and send `/newbot`. That gives you `TELEGRAM_BOT_TOKEN`.
    - Send your new bot any message.

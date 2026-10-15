@@ -22,7 +22,7 @@ needs (e.g. `faster-whisper`) only has to be installed if you use that provider.
 |---|---|---|---|
 | AI model | `[llm]` | `claude`, `ollama` (local), `openai_compatible` (OpenAI, Groq, OpenRouter, LM Studio, llama.cpp, vLLM), `echo` (test) | `gemini` |
 | Speech-to-text | `[stt]` | `deepgram`, `openai`, `groq`, `google_web` (free), `faster_whisper` (local) | `assemblyai`, `speechmatics`, `gladia`, `google_cloud`, `azure`, `elevenlabs` |
-| Text-to-speech | `[tts]` | `openai`, `none` (Pi speaks offline) | `elevenlabs`, `google_cloud`, `azure`, `piper` (local) |
+| Text-to-speech | `[tts]` | `piper` (free, on the VPS), `openai`, `none` (Pi speaks offline) | `elevenlabs`, `google_cloud`, `azure` |
 | Notifications | `[notify]` | `telegram`, `console` | `whatsapp` |
 | Web search | `[search]` | `builtin` (Claude's own), `tavily`, `brave`, `searxng`, `duckduckgo`, `none` | `serpapi`, `exa` |
 | Wake word (Pi) | `[client.wake_word]` | `custom_cnn` (your trained model), `keyboard` (press Enter) | `openwakeword`, `porcupine` |
@@ -36,6 +36,16 @@ each service's documented API but haven't been tested against the live
 services from this repo, so run `python -m tools.check_setup` after switching.
 
 ### Common switches
+
+**A different voice** (free, Piper on the VPS): listen to the samples at
+https://rhasspy.github.io/piper-samples/ and set the name; it downloads on the
+next start. "high" voices sound better but take a little longer to generate.
+
+```toml
+[tts.piper]
+voice = "en_GB-alan-medium"
+speed = 1.1
+```
 
 **A local LLM instead of Claude** (no API cost; needs a VPS with enough RAM):
 

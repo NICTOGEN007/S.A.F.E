@@ -54,7 +54,7 @@ def build_stt(config: dict[str, Any], http: httpx.AsyncClient) -> STTProvider:
 
 
 def build_tts(config: dict[str, Any], http: httpx.AsyncClient) -> TTSProvider:
-    name, options = provider_choice(config, "tts", "openai")
+    name, options = provider_choice(config, "tts", "piper")
     return TTS.create(name, options, http=http)
 
 
@@ -73,7 +73,7 @@ def build_search(config: dict[str, Any], http: httpx.AsyncClient) -> SearchProvi
 
 def build_components(config: dict[str, Any], http: httpx.AsyncClient) -> Components:
     names = {part: provider_choice(config, part, default)[0] for part, default in
-             (("llm", "claude"), ("stt", "deepgram"), ("tts", "openai"), ("notify", "console"), ("search", NO_SEARCH))}
+             (("llm", "claude"), ("stt", "deepgram"), ("tts", "piper"), ("notify", "console"), ("search", NO_SEARCH))}
     return Components(
         llm=build_llm(config, http),
         stt=build_stt(config, http),
