@@ -1,0 +1,6 @@
+# Caddy terminates TLS (automatic Let's Encrypt certificate) and forwards to
+# the server on localhost. WebSockets are proxied automatically.
+# Replace the domain with one whose DNS A record points at your VPS.
+assistant.example.com {
+	reverse_proxy 127.0.0.1:8765
+}

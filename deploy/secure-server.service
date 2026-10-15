@@ -1,0 +1,24 @@
+# systemd unit for the VPS server.
+# Install: sudo cp deploy/secure-server.service /etc/systemd/system/
+#          sudo systemctl daemon-reload && sudo systemctl enable --now secure-server
+# Logs:    journalctl -u secure-server -f
+[Unit]
+Description=S.E.C.U.R.E voice assistant server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=secure
+WorkingDirectory=/opt/secure
+ExecStart=/opt/secure/venv/bin/uvicorn server.app:create_app --factory --host 127.0.0.1 --port 8765
+Restart=on-failure
+RestartSec=3
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/secure
+
+[Install]
+WantedBy=multi-user.target

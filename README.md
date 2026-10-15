@@ -1,4 +1,21 @@
 # S.E.C.U.R.E
+
+## Remote mode (Raspberry Pi + VPS)
+
+The assistant can also run split across two machines. A Raspberry Pi listens for
+your trained wake word and records your command. A VPS transcribes it, asks
+Claude, and sends back a spoken reply. Setup, deployment and the protocol are in
+[docs/remote-assistant.md](docs/remote-assistant.md).
+
+```bash
+python -m tools.check_setup          # VPS: verify API keys
+python -m tools.text_client "hello"  # VPS: talk to the server without a Pi
+python -m pi_client.main             # Pi: run the voice client
+```
+
+The fully offline mode below still works on its own with `python main.py`.
+
+---
 Here is the complete, all-in-one Markdown documentation. It contains the project overview, installation steps, configuration guide, and the deep-dive technical explanations of every file.
 
 You can copy this entire block and save it as your README.md.

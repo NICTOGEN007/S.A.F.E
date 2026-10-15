@@ -1,0 +1,138 @@
+# Remote voice assistant (Pi + VPS)
+
+The Raspberry Pi listens for your trained wake word and records what you say.
+It sends the recording over an encrypted WebSocket to your VPS, which transcribes
+it, asks Claude, and sends back a spoken reply.
+
+```
+Raspberry Pi (pi_client/)                     VPS (server/)
+┌──────────────────────────────┐   wss://    ┌─────────────────────────────┐
+│ wake word  (plugins/wake_word)│  ─ WAV ──▶  │ speech-to-text (Deepgram/   │
+│ record     (Silero VAD)       │             │   OpenAI)                   │
+│ play reply / chimes           │  ◀─ WAV ──  │ Claude (server/agent.py)    │
+└──────────────────────────────┘             │ text-to-speech (OpenAI)     │
+                                             └─────────────────────────────┘
+```
+
+The wake word runs on the Pi, so no audio leaves your home until it triggers.
+API keys live only on the VPS. The Pi only holds the shared `ASSISTANT_TOKEN`.
+
+| Path | What it is |
+|---|---|
+| `server/app.py` | FastAPI WebSocket server; the wire protocol is documented at the top |
+| `server/agent.py` | Claude call, voice-style system prompt, short-term memory |
+| `server/stt.py`, `server/tts.py` | Cloud speech providers |
+| `pi_client/main.py` | Wake word → record → send → play loop |
+| `pi_client/connection.py` | Auto-reconnecting WebSocket |
+| `tools/check_setup.py` | Verifies every API key (Phase 0) |
+| `tools/text_client.py` | Talk to the server without a Pi |
+| `deploy/` | systemd units and Caddy (TLS) config |
+
+## Phase 0: accounts and keys
+
+1. **Anthropic**: create an API key at console.anthropic.com.
+2. **Speech-to-text**: either a Deepgram key (`STT_PROVIDER=deepgram`), or reuse
+   OpenAI (`STT_PROVIDER=openai`).
+3. **OpenAI**: an API key for text-to-speech.
+4. **Telegram bot** (used for reminders in Phase 2):
+   - Message `@BotFather` and send `/newbot`. That gives you `TELEGRAM_BOT_TOKEN`.
+   - Send your new bot any message.
+   - Open `https://api.telegram.org/bot<TOKEN>/getUpdates` and copy
+     `message.chat.id`. That is your `TELEGRAM_CHAT_ID`.
+5. **Domain**: point a DNS A record (e.g. `assistant.yourdomain.com`) at the VPS.
+   TLS needs a domain. A free subdomain from DuckDNS works too.
+
+## VPS setup
+
+```bash
+# As root: a dedicated user, firewall, and Caddy for TLS
+adduser --system --group --home /opt/secure secure
+apt install -y python3-venv git caddy ufw
+ufw allow OpenSSH && ufw allow 80,443/tcp && ufw enable
+# SSH keys only: set "PasswordAuthentication no" in /etc/ssh/sshd_config
+
+# Code and dependencies
+git clone <this repo> /opt/secure && cd /opt/secure
+python3 -m venv venv && venv/bin/pip install -r server/requirements.txt
+cp .env.example .env && chmod 600 .env   # fill in the server section
+chown -R secure:secure /opt/secure
+
+# Check the keys before going further
+sudo -u secure venv/bin/python -m tools.check_setup
+
+# Run it
+cp deploy/secure-server.service /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now secure-server
+# Edit the domain in deploy/Caddyfile, then:
+cp deploy/Caddyfile /etc/caddy/Caddyfile && systemctl reload caddy
+
+curl https://assistant.yourdomain.com/health    # → {"status":"ok"}
+```
+
+The server listens only on `127.0.0.1:8765`. Caddy is the only way in, and it
+adds HTTPS.
+
+### Test without the Pi
+
+```bash
+venv/bin/python -m tools.text_client "what's the capital of Australia?"
+venv/bin/python -m tools.text_client --wav some_recording.wav   # tests speech-to-text too
+```
+
+## Raspberry Pi setup
+
+```bash
+sudo apt install -y python3-venv libportaudio2 libsndfile1 espeak-ng
+git clone <this repo> ~/S.E.C.U.R.E && cd ~/S.E.C.U.R.E
+python3 -m venv venv && venv/bin/pip install -r pi_client/requirements.txt
+cp .env.example .env && chmod 600 .env   # fill in ASSISTANT_TOKEN and the Pi section
+
+# Train your wake word on the Pi's own mic (see README), if you haven't already:
+venv/bin/python plugins/wake_word.py record positive 25
+venv/bin/python plugins/wake_word.py record negative 50
+venv/bin/python plugins/wake_word.py train
+
+venv/bin/python -m pi_client.main          # try it in the foreground first
+sudo cp deploy/secure-pi.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now secure-pi
+```
+
+Train the wake word with the Pi's own microphone, in the room where it will
+live. A model trained on a different mic usually detects poorly.
+
+## What you'll hear
+
+| Sound | Meaning |
+|---|---|
+| Rising two-note chime | Wake word heard, speak now |
+| Falling two-note chime | Got it, sending to the server |
+| Low two-note tone | Didn't catch that, or the server returned an error |
+| Robotic offline voice | The Pi can't reach the server |
+
+## Tuning
+
+- **Wake word false triggers or misses**: `DETECTION_THRESHOLD` in
+  `plugins/wake_word.py`. Recording more negative samples (TV, talking) helps most.
+- **Cuts you off, or waits too long**: `PAUSE_THRESHOLD` and `VAD_THRESHOLD` in
+  `plugins/sst.py`. The Pi client uses the same values.
+- **Slow replies**: keep `CLAUDE_EFFORT=low`. Each turn is roughly speech-to-text,
+  then Claude, then text-to-speech, so expect 3–5 seconds in this first version.
+
+## Security notes
+
+- `ASSISTANT_TOKEN` is compared in constant time, and wrong tokens are rejected
+  before the WebSocket opens. Rotate it by changing both `.env` files.
+- Recordings are processed in memory and never written to disk on the server.
+- Recordings over `MAX_AUDIO_BYTES` (5 MB) are rejected.
+- Claude requests use server-side refusal fallbacks
+  (`server-side-fallback-2026-07-01`). If Claude declines a request, it is
+  retried on a fallback model rather than failing outright.
+
+## Next phases
+
+- **Phase 2**: reminders and notes, stored in SQLite. Claude gets tools to
+  create, list and cancel reminders, with spoken confirmation first. A scheduler
+  pushes due reminders to the Pi (the client already plays messages sent
+  between turns) and to Telegram.
+- **Phase 3**: web search for Q&A, a long-term preferences memory, and cost caps.
+- **Phase 4**: streaming speech for faster, interruptible replies.

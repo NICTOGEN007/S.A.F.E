@@ -4,3 +4,8 @@ wake_word_data/
 wake_word_model.pt
 plugins/__pycache__/
 user_manual.txt
+__pycache__/
+*.pyc
+.env
+reply.wav
+.pytest_cache/

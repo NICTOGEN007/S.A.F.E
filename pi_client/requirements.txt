@@ -1,0 +1,15 @@
+# Wake word (plugins/wake_word.py) and voice activity detection
+torch
+librosa
+silero-vad
+onnxruntime
+SpeechRecognition  # imported by plugins/sst.py, which holds the shared VAD settings
+# Audio I/O (also: sudo apt install libportaudio2 libsndfile1)
+sounddevice
+soundfile
+numpy
+# Server connection
+websockets>=14
+python-dotenv>=1.0
+# Optional offline fallback voice (also: sudo apt install espeak-ng)
+pyttsx3
