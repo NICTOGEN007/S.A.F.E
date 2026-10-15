@@ -16,9 +16,13 @@ It remembers facts about you, notes and reminders in plain JSON files you can
 read and edit, and speaks reminders when they're due. See
 [docs/memory.md](docs/memory.md).
 
+It searches the web for news, weather and anything recent, and has daily and
+monthly spending caps. See [docs/search-and-budget.md](docs/search-and-budget.md).
+
 ```bash
 python -m tools.check_setup          # VPS: verify API keys
 python -m tools.text_client "hello"  # VPS: talk to the server without a Pi
+python -m tools.usage                # VPS: what it has cost so far
 python -m pi_client.main             # Pi: run the voice client
 ```
 

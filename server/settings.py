@@ -1,9 +1,9 @@
-"""Server settings from the [server], [assistant], [memory] and [reminders]
-sections of secure.config."""
+"""Server settings from the [server], [assistant], [memory], [reminders] and
+[budget] sections of secure.config."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -37,6 +37,14 @@ class ServerSettings:
     max_pending_reminders: int = 200
     reminder_check_interval_s: float = 15.0
 
+    # Spending caps — see server/budget.py. A limit of 0 means no limit.
+    budget_enabled: bool = True
+    daily_usd: float = 2.0
+    monthly_usd: float = 30.0
+    warn_at_percent: float = 80.0
+    budget_file: str = "data/usage.json"
+    prices: Any = field(default=None, compare=False)  # server.budget.Prices
+
     @property
     def tz(self) -> ZoneInfo:
         return ZoneInfo(self.timezone)
@@ -54,6 +62,10 @@ class ServerSettings:
         hours, _, minutes = self.day_starts_at.partition(":")
         if not (hours.isdigit() and minutes.isdigit() and int(hours) < 24 and int(minutes) < 60):
             raise ConfigError(f'day_starts_at must look like "04:00", not {self.day_starts_at!r}')
+        if self.daily_usd < 0 or self.monthly_usd < 0:
+            raise ConfigError("daily_usd and monthly_usd must be 0 (no limit) or more")
+        if not 0 < self.warn_at_percent <= 100:
+            raise ConfigError("warn_at_percent must be between 1 and 100")
 
     @classmethod
     def from_config(cls, config: dict[str, Any]) -> "ServerSettings":
@@ -61,6 +73,9 @@ class ServerSettings:
         assistant = section(config, "assistant")
         memory = section(config, "memory")
         reminders = section(config, "reminders")
+        budget = section(config, "budget")
+        from server.budget import Prices
+
         settings = cls(
             assistant_token=require_env(server.get("token_env", "ASSISTANT_TOKEN"), "device token"),
             timezone=server.get("timezone", "UTC"),
@@ -76,6 +91,12 @@ class ServerSettings:
             max_note_chars=int(memory.get("max_note_chars", 2000)),
             max_pending_reminders=int(reminders.get("max_pending", 200)),
             reminder_check_interval_s=float(reminders.get("check_interval_s", 15)),
+            budget_enabled=bool(budget.get("enabled", True)),
+            daily_usd=float(budget.get("daily_usd", 2.0)),
+            monthly_usd=float(budget.get("monthly_usd", 30.0)),
+            warn_at_percent=float(budget.get("warn_at_percent", 80)),
+            budget_file=budget.get("file", "data/usage.json"),
+            prices=Prices.from_config(budget.get("prices", {})),
         )
         settings.validate()
         return settings
@@ -94,4 +115,21 @@ def build_memory(settings: ServerSettings):
         max_notes=settings.max_notes,
         max_note_chars=settings.max_note_chars,
         max_pending_reminders=settings.max_pending_reminders,
+    )
+
+
+def build_budget(settings: ServerSettings, notifier=None):
+    """The spending tracker, or None if [budget] enabled = false."""
+    if not settings.budget_enabled:
+        return None
+    from server.budget import Budget
+
+    return Budget(
+        settings.budget_file,
+        timezone=settings.timezone,
+        daily_usd=settings.daily_usd,
+        monthly_usd=settings.monthly_usd,
+        warn_at_percent=settings.warn_at_percent,
+        prices=settings.prices,
+        notifier=notifier,
     )

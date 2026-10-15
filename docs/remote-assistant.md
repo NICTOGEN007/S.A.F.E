@@ -29,12 +29,15 @@ word, ...) from `secure.config`. See [providers.md](providers.md). Secrets go in
 | `server/agent.py` | Voice-style system prompt and memory; works with any AI model |
 | `server/memory/` | JSON memory files and the tools the AI uses to change them |
 | `server/reminders.py` | Delivers due reminders to the Pi and the notifier |
+| `server/budget.py` | Spending estimate and daily/monthly caps |
+| `server/assistant_tools.py` | Web search and spending tools for the AI |
 | `server/providers/` | AI model, speech-to-text, text-to-speech and notification providers |
 | `pi_client/main.py` | Wake word → record → send → play loop |
 | `pi_client/providers/` | Wake word, recorder, speaker and offline-voice providers |
 | `pi_client/connection.py` | Auto-reconnecting WebSocket |
 | `tools/check_setup.py` | Tests the configured providers (Phase 0) |
 | `tools/text_client.py` | Talk to the server without a Pi |
+| `tools/usage.py` | Day-by-day spending report |
 | `deploy/` | systemd units and Caddy (TLS) config |
 
 ## Phase 0: accounts and keys
@@ -153,7 +156,12 @@ The assistant remembers facts about you, notes and reminders in JSON files on
 the VPS, and speaks reminders on the Pi (and sends them via Telegram). See
 [memory.md](memory.md).
 
+## Web search and spending caps
+
+The assistant searches the web for news, weather and anything recent, and stops
+answering (reminders keep working) once a daily or monthly spending limit is
+reached. See [search-and-budget.md](search-and-budget.md).
+
 ## Next phases
 
-- **Phase 3**: web search for Q&A, and cost caps.
 - **Phase 4**: streaming speech for faster, interruptible replies.

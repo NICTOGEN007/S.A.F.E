@@ -34,11 +34,13 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect, status
 
 from core.config import load_config
 from server.agent import Agent
-from server.components import Components, build_components
+from server.assistant_tools import SEARCH_INSTRUCTIONS, SPENDING_INSTRUCTIONS, build_search_tool, build_spending_tool
+from server.budget import Budget
+from server.components import BUILTIN_SEARCH, Components, build_components
 from server.devices import Device, DeviceHub
 from server.memory.store import MemoryStore
 from server.reminders import ReminderScheduler
-from server.settings import ServerSettings, build_memory
+from server.settings import ServerSettings, build_budget, build_memory
 
 log = logging.getLogger(__name__)
 
@@ -51,11 +53,28 @@ def _authorized(websocket: WebSocket, token: str) -> bool:
     return hmac.compare_digest(presented.encode(), token.encode())
 
 
+def build_agent(components: Components, settings: ServerSettings, memory: MemoryStore | None,
+                budget: Budget | None) -> Agent:
+    """The agent with the abilities the config enables: memory, web search, spending."""
+    tools, instructions = [], ""
+    if components.search is not None:
+        tools.append(build_search_tool(components.search, components.names.get("search", "?"),
+                                       components.search_max_results, budget))
+        instructions += SEARCH_INSTRUCTIONS
+    elif components.names.get("search") == BUILTIN_SEARCH:
+        instructions += SEARCH_INSTRUCTIONS
+    if budget is not None:
+        tools.append(build_spending_tool(budget))
+        instructions += SPENDING_INSTRUCTIONS
+    return Agent(components.llm, settings, memory, budget=budget, tools=tools, instructions=instructions)
+
+
 def create_app(
     settings: ServerSettings | None = None,
     components: Components | None = None,
     memory: MemoryStore | None = None,
     run_scheduler: bool = True,
+    budget: Budget | None = None,
 ) -> FastAPI:
     """Build the server from secure.config, or from the given pieces (tests)."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -65,11 +84,14 @@ def create_app(
         settings = settings or ServerSettings.from_config(config)
         components = components or build_components(config, http)
     memory = memory or build_memory(settings)
+    budget = budget if budget is not None else build_budget(settings, components.notifier)
     stt, tts = components.stt, components.tts
-    agent = Agent(components.llm, settings, memory)
+    stt_name, tts_name = components.names.get("stt", "?"), components.names.get("tts", "?")
+    agent = build_agent(components, settings, memory, budget)
     hub = DeviceHub()
     scheduler = ReminderScheduler(
-        memory, hub, tts, components.notifier, check_interval_s=settings.reminder_check_interval_s
+        memory, hub, tts, components.notifier, check_interval_s=settings.reminder_check_interval_s,
+        budget=budget, tts_name=tts_name,
     )
 
     @asynccontextmanager
@@ -84,10 +106,19 @@ def create_app(
 
     app = FastAPI(title="S.E.C.U.R.E assistant", lifespan=lifespan)
     app.state.memory, app.state.hub, app.state.scheduler = memory, hub, scheduler
+    app.state.budget, app.state.agent = budget, agent
 
     @app.get("/health")
     async def health() -> dict:
         return {"status": "ok"}
+
+    async def record(what: str, provider: str, payload) -> None:
+        if budget is None:
+            return
+        try:
+            await (budget.record_stt if what == "stt" else budget.record_tts)(provider, payload)
+        except Exception:
+            log.exception("Could not record spending")
 
     async def send_reply(device: Device, text: str) -> None:
         try:
@@ -95,11 +126,23 @@ def create_app(
         except Exception:
             log.exception("Text-to-speech failed")
             audio = None
+        if audio:
+            await record("tts", tts_name, text)
         await device.send_spoken("reply", text, audio)
+
+    async def refuse_if_over_budget(device: Device) -> bool:
+        """At a spending limit, answer without calling any paid service: the
+        Pi speaks the message with its offline voice."""
+        message = budget.limit_message() if budget else None
+        if message:
+            await device.send_spoken("reply", message, None)
+        return message is not None
 
     async def handle_audio(device: Device, wav: bytes) -> None:
         if len(wav) > settings.max_audio_bytes:
             await device.send_json({"type": "error", "message": "Recording is too long."})
+            return
+        if await refuse_if_over_budget(device):
             return
         try:
             text = await stt.transcribe(wav)
@@ -107,6 +150,7 @@ def create_app(
             log.exception("Speech-to-text failed")
             await device.send_json({"type": "error", "message": "Speech-to-text failed."})
             return
+        await record("stt", stt_name, wav)
         if not text:
             await device.send_json({"type": "empty"})
             return
@@ -125,6 +169,8 @@ def create_app(
         text = str(message.get("text", "")).strip()
         if not text:
             await device.send_json({"type": "empty"})
+            return
+        if await refuse_if_over_budget(device):
             return
         await send_reply(device, await agent.reply(text))
 

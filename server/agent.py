@@ -7,11 +7,16 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime
+from typing import TYPE_CHECKING, Sequence
 
 from server.memory.store import MemoryStore
-from server.memory.tools import MEMORY_INSTRUCTIONS, ToolRunner, build_memory_tools, facts_block
-from server.providers.llm.base import LLMProvider
+from server.memory.tools import MEMORY_INSTRUCTIONS, build_memory_tools, facts_block
+from server.providers.llm.base import LLMProvider, LLMReply, LLMRequestError
 from server.settings import ServerSettings
+from server.tooling import Tool, ToolRunner
+
+if TYPE_CHECKING:
+    from server.budget import Budget
 
 log = logging.getLogger(__name__)
 
@@ -31,14 +36,25 @@ ERROR_REPLY = "Sorry, I'm having trouble thinking right now. Please try again in
 
 
 class Agent:
-    def __init__(self, llm: LLMProvider, settings: ServerSettings, memory: MemoryStore | None = None) -> None:
-        """Without ``memory`` the agent is stateless (used by tools/check_setup.py)."""
+    def __init__(
+        self,
+        llm: LLMProvider,
+        settings: ServerSettings,
+        memory: MemoryStore | None = None,
+        budget: "Budget | None" = None,
+        tools: Sequence[Tool] = (),
+        instructions: str = "",
+    ) -> None:
+        """Without ``memory`` the agent is stateless (used by tools/check_setup.py).
+        ``tools`` and ``instructions`` add abilities such as web search."""
         self._llm = llm
         self._settings = settings
         self._memory = memory
+        self._budget = budget
         base = settings.system_prompt or SYSTEM_PROMPT.format(name=settings.assistant_name)
-        self._base_system = base + (MEMORY_INSTRUCTIONS if memory else "")
-        self._tools = ToolRunner(build_memory_tools(memory)) if memory else None
+        self._base_system = base + (MEMORY_INSTRUCTIONS if memory else "") + instructions
+        all_tools = (build_memory_tools(memory) if memory else []) + list(tools)
+        self._tools = ToolRunner(all_tools) if all_tools else None
         # One conversation shared by all devices: handle one request at a time.
         self._lock = asyncio.Lock()
 
@@ -51,6 +67,8 @@ class Agent:
             stamped = f"{self._now_prefix()} {user_text}"
             history = self._memory.conversation_messages() if self._memory else []
             system = self._base_system + (facts_block(self._memory) if self._memory else "")
+            if self._budget and (limit := self._budget.limit_message()):
+                return limit
             try:
                 result = await self._llm.generate(
                     system,
@@ -58,9 +76,12 @@ class Agent:
                     tools=self._tools.specs if self._tools else (),
                     run_tool=self._tools,
                 )
-            except Exception:
+            except Exception as exc:
                 log.exception("AI model request failed")
+                if isinstance(exc, LLMRequestError):
+                    await self._record(LLMReply("", usage=exc.usage))
                 return ERROR_REPLY
+            await self._record(result)
             if result.refused:
                 return FALLBACK_REPLY
             if not result.text:
@@ -71,3 +92,10 @@ class Agent:
                 except Exception:
                     log.exception("Could not save the conversation")
             return result.text
+
+    async def _record(self, result: LLMReply) -> None:
+        if self._budget and result.usage:
+            try:
+                await self._budget.record_llm(result.usage)
+            except Exception:
+                log.exception("Could not record spending")

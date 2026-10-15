@@ -24,6 +24,7 @@ needs (e.g. `faster-whisper`) only has to be installed if you use that provider.
 | Speech-to-text | `[stt]` | `deepgram`, `openai`, `groq`, `google_web` (free), `faster_whisper` (local) | `assemblyai`, `speechmatics`, `gladia`, `google_cloud`, `azure`, `elevenlabs` |
 | Text-to-speech | `[tts]` | `openai`, `none` (Pi speaks offline) | `elevenlabs`, `google_cloud`, `azure`, `piper` (local) |
 | Notifications | `[notify]` | `telegram`, `console` | `whatsapp` |
+| Web search | `[search]` | `builtin` (Claude's own), `tavily`, `brave`, `searxng`, `duckduckgo`, `none` | `serpapi`, `exa` |
 | Wake word (Pi) | `[client.wake_word]` | `custom_cnn` (your trained model), `keyboard` (press Enter) | `openwakeword`, `porcupine` |
 | Recorder (Pi) | `[client.recorder]` | `silero_vad`, `fixed_duration` | |
 | Speaker (Pi) | `[client.player]` | `sounddevice`, `none` | |
@@ -102,6 +103,7 @@ Each folder's `base.py` is the authoritative definition.
 | Speech-to-text | `async transcribe(wav_bytes) -> str` | 16 kHz mono WAV in; `""` if nothing was said |
 | Text-to-speech | `async synthesize(text) -> bytes \| None` | WAV bytes, or `None` to let the Pi speak offline |
 | Notifications | `async send(text) -> None` | raise on failure |
+| Web search | `async search(query, max_results) -> list[SearchResult]` | best first; raise on failure |
 | Wake word | `start(on_detected)`, `stop()` | `start` returns at once and listens in the background; `stop` releases the mic and is safe to call twice |
 | Recorder | `record() -> bytes \| None` | blocks; WAV bytes, or `None` if nothing was said |
 | Speaker | `play_wav(wav)`, `play_cue(name)` | cue names: `listening`, `done`, `error` |
@@ -109,6 +111,8 @@ Each folder's `base.py` is the authoritative definition.
 
 Memory, the system prompt and timekeeping live in `server/agent.py` and work
 the same with every AI model. A new LLM provider only has to send messages,
-run the tool calls it's given (that's how memory works, see
+run the tool calls it's given (that's how memory and web search work, see
 [memory.md](memory.md)), and return text. A provider that ignores `tools`
-still chats; it just can't remember.
+still chats; it just can't remember or search. To have spending counted, fill
+`LLMReply.usage` with the tokens each request used (see
+[search-and-budget.md](search-and-budget.md)).

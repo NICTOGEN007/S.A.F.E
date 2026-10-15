@@ -8,10 +8,15 @@ import asyncio
 import logging
 from datetime import datetime, timedelta
 
+from typing import TYPE_CHECKING
+
 from server.devices import DeviceHub
 from server.memory.store import MemoryStore
 from server.providers.notify.base import Notifier
 from server.providers.tts.base import TTSProvider
+
+if TYPE_CHECKING:
+    from server.budget import Budget
 
 log = logging.getLogger(__name__)
 
@@ -26,12 +31,17 @@ class ReminderScheduler:
         tts: TTSProvider,
         notifier: Notifier,
         check_interval_s: float = 15.0,
+        budget: "Budget | None" = None,
+        tts_name: str = "?",
     ) -> None:
+        """Reminders are delivered even at a spending limit; their speech is still counted."""
         self._store = store
         self._hub = hub
         self._tts = tts
         self._notifier = notifier
         self._interval = check_interval_s
+        self._budget = budget
+        self._tts_name = tts_name
 
     async def run(self) -> None:
         while True:
@@ -62,6 +72,11 @@ class ReminderScheduler:
                 except Exception:
                     log.exception("Text-to-speech failed for a reminder")
                     audio = None
+                if audio and self._budget:
+                    try:
+                        await self._budget.record_tts(self._tts_name, text)
+                    except Exception:
+                        log.exception("Could not record spending")
                 delivered += await self._hub.announce(text, audio)
             try:
                 await self._notifier.send(text)

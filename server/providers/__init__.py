@@ -39,3 +39,14 @@ NOTIFY = Registry("notify", {
     "console": "server.providers.notify.console:ConsoleNotifier",
     "whatsapp": "server.providers.notify.whatsapp:WhatsAppNotifier",
 })
+
+# "builtin" (the AI model searches by itself) and "none" are handled in
+# server/components.py, not here.
+SEARCH = Registry("search", {
+    "tavily": "server.providers.search.tavily:TavilySearch",
+    "brave": "server.providers.search.brave:BraveSearch",
+    "searxng": "server.providers.search.searxng:SearxngSearch",
+    "duckduckgo": "server.providers.search.duckduckgo:DuckDuckGoSearch",
+    "serpapi": "server.providers.search.serpapi:SerpApiSearch",
+    "exa": "server.providers.search.exa:ExaSearch",
+})

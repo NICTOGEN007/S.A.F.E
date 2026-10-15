@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-import logging
-from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Awaitable, Callable
 
 from server.memory.store import REPEATS, MemoryActionError, MemoryStore
-from server.providers.llm.base import ToolResult, ToolSpec
+from server.providers.llm.base import ToolSpec
+from server.tooling import Tool, ToolRunner, obj as _obj, string as _str
 
-log = logging.getLogger(__name__)
+# Kept for code written against the earlier names.
+MemoryTool = Tool
+__all__ = ["MEMORY_INSTRUCTIONS", "MemoryTool", "ToolRunner", "build_memory_tools", "facts_block"]
 
 MEMORY_INSTRUCTIONS = """\
 
@@ -27,20 +27,6 @@ user asks about something they may have noted, use search_notes.
 of and the exact day and time, and ask them to confirm. Only call \
 create_reminder after they say yes. Use the current date and time at the start \
 of each message to work out times like "tomorrow" or "in two hours"."""
-
-
-@dataclass
-class MemoryTool:
-    spec: ToolSpec
-    handler: Callable[[dict[str, Any]], Awaitable[str]]
-
-
-def _obj(properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
-    return {"type": "object", "properties": properties, "required": required, "additionalProperties": False}
-
-
-def _str(description: str) -> dict[str, str]:
-    return {"type": "string", "description": description}
 
 
 def _say(dt: datetime) -> str:
@@ -61,7 +47,7 @@ def facts_block(store: MemoryStore) -> str:
     return f"\n\nWhat you know about the user:\n{lines}"
 
 
-def build_memory_tools(store: MemoryStore) -> list[MemoryTool]:
+def build_memory_tools(store: MemoryStore) -> list[Tool]:
     def parse_due(value: str) -> datetime:
         try:
             due = datetime.fromisoformat(value)
@@ -138,28 +124,3 @@ def build_memory_tools(store: MemoryStore) -> list[MemoryTool]:
         MemoryTool(ToolSpec("snooze_reminder", "Push a reminder back by some minutes.",
                             _obj({"id": reminder_id, "minutes": {"type": "integer", "description": "Minutes from now"}}, ["id", "minutes"])), snooze_reminder),
     ]
-
-
-class ToolRunner:
-    """Looks up and runs memory tools for whichever AI provider is in use."""
-
-    def __init__(self, tools: list[MemoryTool]) -> None:
-        self._tools = {t.spec.name: t for t in tools}
-        self.specs = [t.spec for t in tools]
-
-    async def __call__(self, name: str, args: dict[str, Any]) -> ToolResult:
-        tool = self._tools.get(name)
-        if tool is None:
-            return ToolResult(f"Unknown tool {name}.", is_error=True)
-        try:
-            text = await tool.handler(args)
-        except (MemoryActionError, KeyError, TypeError, ValueError) as exc:
-            detail = f"missing argument {exc}" if isinstance(exc, KeyError) else str(exc)
-            log.info("Tool %s refused: %s", name, detail)
-            return ToolResult(f"Error: {detail}", is_error=True)
-        except Exception as exc:  # e.g. a memory file with a syntax error
-            log.exception("Tool %s failed", name)
-            return ToolResult(f"Error: {exc}", is_error=True)
-        # Log the tool name only, not its arguments: they contain personal data.
-        log.info("Memory tool %s ran", name)
-        return ToolResult(text)

@@ -2,8 +2,21 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Protocol, Sequence
+
+
+@dataclass
+class TokenUsage:
+    """What one request to the model used, for the spending tracker."""
+
+    model: str
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    # Searches the model provider ran itself (e.g. Claude's built-in web search).
+    web_searches: int = 0
 
 
 @dataclass
@@ -12,6 +25,18 @@ class LLMReply:
     # True when the model declined to answer; the assistant says a polite
     # refusal and does not store the turn in memory.
     refused: bool = False
+    # One entry per request made to the model. Leave empty if unknown; the
+    # spending tracker then counts this provider as free.
+    usage: list[TokenUsage] = field(default_factory=list)
+
+
+class LLMRequestError(RuntimeError):
+    """Raised when a generate() call fails partway; carries what was already
+    used so it is still counted."""
+
+    def __init__(self, message: str, usage: list[TokenUsage]) -> None:
+        super().__init__(message)
+        self.usage = usage
 
 
 @dataclass(frozen=True)
@@ -50,6 +75,9 @@ class LLMProvider(Protocol):
         can't do tool calling may ignore ``tools`` (memory features then won't
         work, but conversation will).
 
+        Fill ``LLMReply.usage`` so spending caps can count the cost.
+
         Raise any exception on failure; the assistant turns it into a spoken
-        apology."""
+        apology. To have tokens already spent counted, raise
+        ``LLMRequestError(message, usage)`` from the original exception."""
         ...
