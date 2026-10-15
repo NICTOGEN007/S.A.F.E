@@ -1,5 +1,8 @@
 # S.E.C.U.R.E
 
+**New here? Read [docs/GUIDE.md](docs/GUIDE.md)**: every command, how the code
+works, every file, and what to do when something's wrong.
+
 ## Remote mode (Raspberry Pi + VPS)
 
 The assistant can also run split across two machines. A Raspberry Pi listens for
