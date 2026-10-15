@@ -87,7 +87,7 @@ the setup check first, `--text` lets you type instead of talking, and
 ## Web search
 
 Claude's built-in search doesn't work with local models, so the default is
-`[search] provider = "duckduckgo"`: free and keyless (`pip install ddgs`,
+`[search] provider = "duckduckgo"`: free and keyless (`uv pip install ddgs`,
 already in `server/requirements.txt`). DuckDuckGo can rate-limit; if that
 happens, use Tavily's free 1,000 searches a month (`provider = "tavily"` and
 `TAVILY_API_KEY` in `.env`).

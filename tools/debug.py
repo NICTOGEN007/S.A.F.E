@@ -609,7 +609,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except ModuleNotFoundError as exc:
         reqs = "pi_client" if args.command in ("mic", "speaker", "wake") else "server"
-        print(f"Missing package: {exc.name}. Install it with: pip install -r {reqs}/requirements.txt")
+        print(f"Missing package: {exc.name}. Install it with: uv pip install --python venv/bin/python -r {reqs}/requirements.txt")
         return 1
     except Exception as exc:
         if args.verbose:
