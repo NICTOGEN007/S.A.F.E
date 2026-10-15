@@ -47,14 +47,12 @@ voice = "en_GB-alan-medium"
 speed = 1.1
 ```
 
-**A local LLM instead of Claude** (no API cost; needs a VPS with enough RAM):
+**Local model or Claude**: the default is a local model through Ollama
+(free, see [local-llm.md](local-llm.md)). For Claude:
 
-```bash
-curl -fsSL https://ollama.com/install.sh | sh && ollama pull llama3.2
-```
 ```toml
 [llm]
-provider = "ollama"
+provider = "claude"     # and ANTHROPIC_API_KEY in .env
 ```
 
 **Gemini, before its placeholder is written**: Gemini has an

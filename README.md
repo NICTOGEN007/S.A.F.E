@@ -8,8 +8,9 @@ Claude, and sends back a spoken reply. Setup, deployment and the protocol are in
 [docs/remote-assistant.md](docs/remote-assistant.md).
 
 Every component (AI model, speech-to-text, text-to-speech, wake word, speaker)
-is swappable from [`secure.config`](secure.config). For example, you can use a
-local LLM via Ollama instead of Claude, or Groq/OpenAI/Google instead of Deepgram.
+is swappable from [`secure.config`](secure.config). The AI model runs locally
+through Ollama by default ([docs/local-llm.md](docs/local-llm.md)), and Claude
+is one setting away. Speech-to-text can be Deepgram, Groq, OpenAI or Google.
 See [docs/providers.md](docs/providers.md).
 
 It remembers facts about you, notes and reminders in plain JSON files you can

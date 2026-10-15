@@ -36,7 +36,7 @@ class Components:
 
 
 def build_llm(config: dict[str, Any], http: httpx.AsyncClient) -> LLMProvider:
-    name, options = provider_choice(config, "llm", "claude")
+    name, options = provider_choice(config, "llm", "ollama")
     search_name, search_options = provider_choice(config, "search", NO_SEARCH)
     if search_name != BUILTIN_SEARCH:
         return LLM.create(name, options, http=http)
@@ -73,7 +73,7 @@ def build_search(config: dict[str, Any], http: httpx.AsyncClient) -> SearchProvi
 
 def build_components(config: dict[str, Any], http: httpx.AsyncClient) -> Components:
     names = {part: provider_choice(config, part, default)[0] for part, default in
-             (("llm", "claude"), ("stt", "deepgram"), ("tts", "piper"), ("notify", "console"), ("search", NO_SEARCH))}
+             (("llm", "ollama"), ("stt", "deepgram"), ("tts", "piper"), ("notify", "console"), ("search", NO_SEARCH))}
     return Components(
         llm=build_llm(config, http),
         stt=build_stt(config, http),

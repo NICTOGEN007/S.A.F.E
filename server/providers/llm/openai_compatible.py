@@ -6,17 +6,21 @@ Set ``base_url`` and ``model`` in secure.config.
 
 Memory needs tool calling. Small local models are often unreliable at it; if
 yours errors on tools, set ``tools = false`` (chat still works, memory won't).
+
+Replies are streamed so the Pi can start speaking after the first sentence;
+set ``stream = false`` for a server that can't stream.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
-from typing import Sequence
+from typing import Any, Sequence
 
 import httpx
 
-from server.providers.llm.base import LLMReply, LLMRequestError, RunTool, TokenUsage, ToolSpec
+from server.providers.llm.base import LLMReply, LLMRequestError, OnText, RunTool, TokenUsage, ToolSpec
 
 
 class OpenAICompatibleLLM:
@@ -31,6 +35,7 @@ class OpenAICompatibleLLM:
         timeout_s: float = 120.0,
         tools: bool = True,
         max_tool_steps: int = 8,
+        stream: bool = True,
     ) -> None:
         self._http = http
         self._url = base_url.rstrip("/") + "/chat/completions"
@@ -42,22 +47,75 @@ class OpenAICompatibleLLM:
         self._timeout = timeout_s
         self._tools_enabled = tools
         self._max_tool_steps = max_tool_steps
+        self._stream = stream
 
-    async def _complete(self, body: dict, usage: list[TokenUsage]) -> dict:
-        headers = {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
-        response = await self._http.post(self._url, json=body, headers=headers, timeout=self._timeout)
-        response.raise_for_status()
-        data = response.json()
+    def _headers(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
+
+    def _usage(self, data: dict[str, Any]) -> TokenUsage:
         u = data.get("usage") or {}
         prompt = int(u.get("prompt_tokens") or 0)
         cached = int((u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
-        usage.append(TokenUsage(
+        return TokenUsage(
             model=data.get("model") or self._model,
             input_tokens=prompt - cached,  # cached tokens are included in prompt_tokens here
             output_tokens=int(u.get("completion_tokens") or 0),
             cache_read_tokens=cached,
-        ))
+        )
+
+    async def _complete(self, body: dict, usage: list[TokenUsage], on_text: OnText | None = None) -> dict:
+        """One request; returns the first choice ({"message": ..., "finish_reason": ...})."""
+        if on_text is not None and self._stream:
+            return await self._complete_streamed(body, usage, on_text)
+        response = await self._http.post(self._url, json=body, headers=self._headers(), timeout=self._timeout)
+        response.raise_for_status()
+        data = response.json()
+        usage.append(self._usage(data))
         return data["choices"][0]
+
+    async def _complete_streamed(self, body: dict, usage: list[TokenUsage], on_text: OnText) -> dict:
+        """Streams the answer's text to ``on_text`` and rebuilds the full
+        message, including tool calls, which arrive in pieces."""
+        request = {**body, "stream": True, "stream_options": {"include_usage": True}}
+        content: list[str] = []
+        calls: dict[int, dict] = {}
+        finish_reason = None
+        model, last_usage = None, None
+        async with self._http.stream("POST", self._url, json=request, headers=self._headers(),
+                                     timeout=self._timeout) as response:
+            if response.is_error:
+                await response.aread()
+                response.raise_for_status()
+            async for line in response.aiter_lines():
+                if not line.startswith("data:"):
+                    continue
+                payload = line[5:].strip()
+                if payload == "[DONE]":
+                    break
+                data = json.loads(payload)
+                model = data.get("model") or model
+                if data.get("usage"):
+                    last_usage = data
+                for choice in data.get("choices") or []:
+                    delta = choice.get("delta") or {}
+                    if delta.get("content"):
+                        content.append(delta["content"])
+                        await on_text(delta["content"])
+                    for i, part in enumerate(delta.get("tool_calls") or []):
+                        call = calls.setdefault(part.get("index", i), {
+                            "id": None, "type": "function", "function": {"name": "", "arguments": ""}})
+                        call["id"] = part.get("id") or call["id"]
+                        function = part.get("function") or {}
+                        call["function"]["name"] += function.get("name") or ""
+                        call["function"]["arguments"] += function.get("arguments") or ""
+                    finish_reason = choice.get("finish_reason") or finish_reason
+        usage.append(self._usage(last_usage or {"model": model}))
+        message: dict = {"role": "assistant", "content": "".join(content) or None}
+        if calls:
+            message["tool_calls"] = [calls[i] for i in sorted(calls)]
+            for n, call in enumerate(message["tool_calls"]):
+                call["id"] = call["id"] or f"call_{n}"
+        return {"message": message, "finish_reason": finish_reason}
 
     async def generate(
         self,
@@ -65,6 +123,7 @@ class OpenAICompatibleLLM:
         messages: list[dict],
         tools: Sequence[ToolSpec] = (),
         run_tool: RunTool | None = None,
+        on_text: OnText | None = None,
     ) -> LLMReply:
         body: dict = {
             "model": self._model,
@@ -82,7 +141,10 @@ class OpenAICompatibleLLM:
 
         usage: list[TokenUsage] = []
         try:
-            return await self._loop(body, use_tools, run_tool, usage)
+            return await self._loop(body, use_tools, run_tool, usage, on_text)
+        except asyncio.CancelledError as exc:
+            exc.llm_usage = usage  # interrupted: count what was used so far
+            raise
         except LLMRequestError:
             raise
         except Exception as exc:
@@ -90,13 +152,18 @@ class OpenAICompatibleLLM:
                 raise LLMRequestError(f"Model request failed: {exc}", usage) from exc
             raise
 
-    async def _loop(self, body: dict, use_tools: bool, run_tool: RunTool | None, usage: list[TokenUsage]) -> LLMReply:
+    async def _loop(self, body: dict, use_tools: bool, run_tool: RunTool | None, usage: list[TokenUsage],
+                    on_text: OnText | None = None) -> LLMReply:
+        spoken: list[str] = []
         for _ in range(self._max_tool_steps + 1):
-            choice = await self._complete(body, usage)
+            choice = await self._complete(body, usage, on_text)
             message = choice["message"]
             calls = message.get("tool_calls") or []
+            if message.get("content"):
+                spoken.append(message["content"])
             if not calls or not use_tools:
-                text = (message.get("content") or "").strip()
+                # With streaming, any text said before a tool call is part of the answer too.
+                text = ("".join(spoken) if on_text and self._stream else message.get("content") or "").strip()
                 return LLMReply(text, refused=choice.get("finish_reason") == "content_filter", usage=usage)
 
             body["messages"].append({"role": "assistant", "content": message.get("content"), "tool_calls": calls})
@@ -113,13 +180,14 @@ class OpenAICompatibleLLM:
 
 
 class OllamaLLM(OpenAICompatibleLLM):
-    """Local models via Ollama (https://ollama.com): ``ollama pull llama3.2``."""
+    """Local models via Ollama (https://ollama.com): ``ollama pull qwen2.5:7b``.
+    See docs/local-llm.md for choosing a model and Ollama settings."""
 
     def __init__(
         self,
         http: httpx.AsyncClient,
         base_url: str = "http://127.0.0.1:11434/v1",
-        model: str = "llama3.2",
+        model: str = "qwen2.5:7b",
         api_key_env: str | None = None,
         **options,
     ) -> None:

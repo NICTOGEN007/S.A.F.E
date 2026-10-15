@@ -391,3 +391,96 @@ def test_pi_still_handles_a_whole_reply():
     client.parts.fallback_voice.speak = spoken.append
     assert client.handle_turn() is False
     assert spoken == ["Limit reached."]
+
+
+# ---- OpenAI-compatible / Ollama streaming ---------------------------------------------------
+
+
+def openai_sse(chunks, usage=None):
+    lines = [f"data: {json.dumps({'model': 'qwen2.5:7b', 'choices': [c]})}\n\n" for c in chunks]
+    if usage:
+        lines.append(f"data: {json.dumps({'model': 'qwen2.5:7b', 'choices': [], 'usage': usage})}\n\n")
+    lines.append("data: [DONE]\n\n")
+    return "".join(lines).encode()
+
+
+async def test_ollama_streams_text_and_tool_calls():
+    import httpx
+
+    replies = [
+        # Tool call split across chunks: name first, arguments in two pieces.
+        openai_sse([
+            {"delta": {"tool_calls": [{"index": 0, "id": "c1", "function": {"name": "remember_fact", "arguments": ""}}]}},
+            {"delta": {"tool_calls": [{"index": 0, "function": {"arguments": '{"text": "likes'}}]}},
+            {"delta": {"tool_calls": [{"index": 0, "function": {"arguments": ' tea"}'}}]}, "finish_reason": "tool_calls"},
+        ], usage={"prompt_tokens": 300, "completion_tokens": 12}),
+        openai_sse([{"delta": {"content": "Got it. "}}, {"delta": {"content": "I'll remember."}},
+                    {"delta": {}, "finish_reason": "stop"}], usage={"prompt_tokens": 320, "completion_tokens": 6}),
+    ]
+    requests = []
+
+    def handler(request):
+        requests.append(json.loads(request.content))
+        return httpx.Response(200, content=replies[len(requests) - 1], headers={"content-type": "text/event-stream"})
+
+    seen, pieces = [], []
+
+    async def run_tool(name, args):
+        seen.append((name, args))
+        return ToolResult("Saved as f1.")
+
+    async def on_text(piece):
+        pieces.append(piece)
+
+    spec = ToolSpec("remember_fact", "Save a fact.", {"type": "object", "properties": {"text": {"type": "string"}}})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        llm = LLM.create("ollama", {}, http=http)
+        reply = await llm.generate("SYS", [{"role": "user", "content": "I like tea"}], [spec], run_tool, on_text)
+    assert seen == [("remember_fact", {"text": "likes tea"})]
+    assert pieces == ["Got it. ", "I'll remember."] and reply.text == "Got it. I'll remember."
+    assert requests[0]["stream"] is True and requests[0]["model"] == "qwen2.5:7b"
+    assert requests[1]["messages"][-2]["tool_calls"][0]["function"] == {
+        "name": "remember_fact", "arguments": '{"text": "likes tea"}'}
+    assert requests[1]["messages"][-1] == {"role": "tool", "tool_call_id": "c1", "content": "Saved as f1."}
+    assert [(u.model, u.input_tokens, u.output_tokens) for u in reply.usage] == [
+        ("qwen2.5:7b", 300, 12), ("qwen2.5:7b", 320, 6)]
+
+
+async def test_ollama_stream_without_ids_or_usage():
+    import httpx
+
+    body = openai_sse([
+        {"delta": {"tool_calls": [{"function": {"name": "list_reminders", "arguments": "{}"}}]}, "finish_reason": "tool_calls"},
+    ])
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        if len(calls) == 1:
+            return httpx.Response(200, content=body)
+        return httpx.Response(200, content=openai_sse([{"delta": {"content": "None."}}]))
+
+    async def run_tool(name, args):
+        return ToolResult("No reminders.")
+
+    async def on_text(piece):
+        pass
+
+    spec = ToolSpec("list_reminders", "List.", {"type": "object", "properties": {}})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        reply = await LLM.create("ollama", {}, http=http).generate("S", [{"role": "user", "content": "x"}],
+                                                                    [spec], run_tool, on_text)
+    assert reply.text == "None." and reply.usage[0].input_tokens == 0
+
+
+async def test_streaming_can_be_disabled_per_provider():
+    import httpx
+
+    def handler(request):
+        assert "stream" not in json.loads(request.content)
+        return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": "Whole."}}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        llm = LLM.create("ollama", {"stream": False}, http=http)
+        result, pieces = await collect(Agent(llm, settings()), "hi")
+    assert result == "Whole." and pieces == ["Whole."]

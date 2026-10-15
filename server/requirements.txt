@@ -9,6 +9,8 @@ tomli>=2.0; python_version < "3.11"
 anthropic>=1.14,<2
 # Text-to-speech: piper (runs on the VPS)
 piper-tts>=1.3
+# Web search: duckduckgo (free, no key)
+ddgs>=9
 # Optional, only for the provider you select in secure.config:
 #   stt = google_web       -> SpeechRecognition
 #   stt = faster_whisper   -> faster-whisper soundfile

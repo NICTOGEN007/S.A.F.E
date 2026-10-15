@@ -2,13 +2,13 @@
 
 The Raspberry Pi listens for your trained wake word and records what you say.
 It sends the recording over an encrypted WebSocket to your VPS, which transcribes
-it, asks Claude, and sends back a spoken reply.
+it, asks the AI model (local or Claude), and sends back a spoken reply.
 
 ```
 Raspberry Pi (pi_client/)                     VPS (server/)
 ┌──────────────────────────────┐   wss://    ┌─────────────────────────────┐
 │ wake word  (plugins/wake_word)│  ─ WAV ──▶  │ speech-to-text (Deepgram)   │
-│ record     (Silero VAD)       │             │ Claude (server/agent.py)    │
+│ record     (Silero VAD)       │             │ AI model (server/agent.py)  │
 │ play reply / chimes           │  ◀─ WAV ──  │ text-to-speech (Piper,      │
 └──────────────────────────────┘             │   runs on the VPS)          │
                                              └─────────────────────────────┘
@@ -44,7 +44,9 @@ word, ...) from `secure.config`. See [providers.md](providers.md). Secrets go in
 
 Get keys only for the providers you choose in `secure.config`. The defaults are:
 
-1. **Anthropic** (`[llm] provider = "claude"`): create an API key at console.anthropic.com.
+1. **AI model**: by default a free local model through Ollama, no key needed
+   (see [local-llm.md](local-llm.md)). For Claude instead, set
+   `[llm] provider = "claude"` and create an API key at console.anthropic.com.
 2. **Deepgram** (`[stt] provider = "deepgram"`): an API key. Alternatives: `openai`,
    `groq`, or `google_web` (free, no key).
 3. **Text-to-speech** needs no key: Piper runs on the VPS for free
@@ -170,7 +172,7 @@ All of these are in `secure.config`:
   `[client.recorder.silero_vad]`.
 - **Slow replies**: keep `effort = "low"` in `[llm.claude]`, or try a faster
   speech-to-text such as `groq`. The wait before it starts talking is
-  speech-to-text, then Claude's first sentence, then speaking that sentence.
+  speech-to-text, then the AI's first sentence, then speaking that sentence.
   A web search adds a few seconds. `tools.text_client` prints the timings.
 
 ## Security notes
