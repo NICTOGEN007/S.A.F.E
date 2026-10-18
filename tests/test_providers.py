@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from core.config import load_config, provider_choice, section
 from core.registry import ConfigError, Registry
-from pi_client.providers import FALLBACK_VOICE, PLAYER, RECORDER, WAKE_WORD
+from pi_client.providers import FALLBACK_VOICE, PLAYER, RECORDER, TRIGGER
 from server.agent import Agent
 from server.app import create_app
 from server.components import build_llm
@@ -20,7 +20,7 @@ from server.providers import LLM, NOTIFY, STT, TTS
 from server.settings import ServerSettings
 from tests.conftest import TOKEN
 
-ALL_REGISTRIES = [LLM, STT, TTS, NOTIFY, WAKE_WORD, RECORDER, PLAYER, FALLBACK_VOICE]
+ALL_REGISTRIES = [LLM, STT, TTS, NOTIFY, TRIGGER, RECORDER, PLAYER, FALLBACK_VOICE]
 REPO = Path(__file__).resolve().parent.parent
 
 
@@ -37,7 +37,7 @@ def test_shipped_config_only_names_known_providers():
     config = load_config(str(REPO / "secure.config"), env_file=None)
     for dotted, registry in [
         ("llm", LLM), ("stt", STT), ("tts", TTS), ("notify", NOTIFY),
-        ("client.wake_word", WAKE_WORD), ("client.recorder", RECORDER),
+        ("client.trigger", TRIGGER), ("client.recorder", RECORDER),
         ("client.player", PLAYER), ("client.fallback_voice", FALLBACK_VOICE),
     ]:
         table = section(config, dotted)
@@ -51,7 +51,6 @@ PLACEHOLDERS = [
     (LLM, "gemini"), (STT, "assemblyai"), (STT, "speechmatics"), (STT, "gladia"),
     (STT, "google_cloud"), (STT, "azure"), (STT, "elevenlabs"), (TTS, "elevenlabs"),
     (TTS, "google_cloud"), (TTS, "azure"), (NOTIFY, "whatsapp"),
-    (WAKE_WORD, "openwakeword"), (WAKE_WORD, "porcupine"),
 ]
 
 
@@ -176,7 +175,7 @@ def test_pi_components_from_config(tmp_path):
     cfg = tmp_path / "c.config"
     cfg.write_text(
         '[client]\nserver_url = "ws://127.0.0.1:8765/ws"\n'
-        '[client.wake_word]\nprovider = "keyboard"\n'
+        '[client.trigger]\nprovider = "keyboard"\n'
         '[client.recorder]\nprovider = "fixed_duration"\n[client.recorder.fixed_duration]\nseconds = 2\n'
         '[client.player]\nprovider = "none"\n'
         '[client.fallback_voice]\nprovider = "print"\n'
@@ -184,7 +183,7 @@ def test_pi_components_from_config(tmp_path):
     config = load_config(str(cfg), env_file=None)
     assert ClientSettings.from_config(config).token == TOKEN
     parts = build_client_components(config)
-    assert type(parts.wake_word).__name__ == "KeyboardWakeWord"
+    assert type(parts.trigger).__name__ == "KeyboardTrigger"
     assert type(parts.recorder).__name__ == "FixedDurationRecorder"
 
 

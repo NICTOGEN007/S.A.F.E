@@ -1,24 +1,24 @@
 # Remote voice assistant (Pi + VPS)
 
-The Raspberry Pi listens for your trained wake word and records what you say.
+The Raspberry Pi waits for you to press Enter and records what you say.
 It sends the recording over an encrypted WebSocket to your VPS, which transcribes
 it, asks the AI model (local or Claude), and sends back a spoken reply.
 
 ```
 Raspberry Pi (pi_client/)                     VPS (server/)
 ┌──────────────────────────────┐   wss://    ┌─────────────────────────────┐
-│ wake word  (plugins/wake_word)│  ─ WAV ──▶  │ speech-to-text (Deepgram)   │
+│ trigger    (press Enter)      │  ─ WAV ──▶  │ speech-to-text (Deepgram)   │
 │ record     (Silero VAD)       │             │ AI model (server/agent.py)  │
 │ play reply / chimes           │  ◀─ WAV ──  │ text-to-speech (Piper,      │
 └──────────────────────────────┘             │   runs on the VPS)          │
                                              └─────────────────────────────┘
 ```
 
-The wake word runs on the Pi, so no audio leaves your home until it triggers.
+The Pi records only after you press Enter, so no audio leaves your home before that.
 API keys live only on the VPS. The Pi only holds the shared `ASSISTANT_TOKEN`.
 
-**Every component is swappable** (AI model, speech-to-text, text-to-speech, wake
-word, ...) from `secure.config`. See [providers.md](providers.md). Secrets go in
+**Every component is swappable** (AI model, speech-to-text, text-to-speech,
+trigger, ...) from `secure.config`. See [providers.md](providers.md). Secrets go in
 `.env`; `secure.config` holds no secrets.
 
 | Path | What it is |
@@ -32,8 +32,8 @@ word, ...) from `secure.config`. See [providers.md](providers.md). Secrets go in
 | `server/budget.py` | Spending estimate and daily/monthly caps |
 | `server/assistant_tools.py` | Web search and spending tools for the AI |
 | `server/providers/` | AI model, speech-to-text, text-to-speech and notification providers |
-| `pi_client/main.py` | Wake word → record → send → play loop |
-| `pi_client/providers/` | Wake word, recorder, speaker and offline-voice providers |
+| `pi_client/main.py` | Enter → record → send → play loop |
+| `pi_client/providers/` | Trigger, recorder, speaker and offline-voice providers |
 | `pi_client/connection.py` | Auto-reconnecting WebSocket |
 | `tools/check_setup.py` | Tests the configured providers (Phase 0) |
 | `tools/text_client.py` | Talk to the server without a Pi |
@@ -109,25 +109,20 @@ python3 -m venv venv && venv/bin/pip install -r pi_client/requirements.txt
 cp .env.example .env && chmod 600 .env   # the Pi only needs ASSISTANT_TOKEN
 nano secure.config                       # [client] server_url = "wss://your-domain/ws"
 
-# Train your wake word on the Pi's own mic (see README), if you haven't already:
-venv/bin/python plugins/wake_word.py record positive 25
-venv/bin/python plugins/wake_word.py record negative 50
-venv/bin/python plugins/wake_word.py train
-
 venv/bin/python -m pi_client.main          # try it in the foreground first
 sudo cp deploy/secure-pi.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now secure-pi
 ```
 
-Train the wake word with the Pi's own microphone, in the room where it will
-live. A model trained on a different mic usually detects poorly. Until it's trained,
-set `[client.wake_word] provider = "keyboard"` and press Enter to talk.
+To talk, press Enter in the terminal where the client runs. Under systemd
+there's no terminal to press Enter in, so run the client in the foreground (or
+in `tmux`) until you add another trigger.
 
 ## What you'll hear
 
 | Sound | Meaning |
 |---|---|
-| Rising two-note chime | Wake word heard, speak now |
+| Rising two-note chime | You pressed Enter, speak now |
 | Falling two-note chime | Got it, sending to the server |
 | Low two-note tone | Didn't catch that, or the server returned an error |
 | Robotic offline voice | The Pi can't reach the server |
@@ -148,14 +143,13 @@ set `[client.wake_word] provider = "keyboard"` and press Enter to talk.
 - **Sentence by sentence:** the Pi starts speaking as soon as the first
   sentence of the answer is written, while the rest is still being generated
   and turned into speech.
-- **Interrupting:** say the wake word while it's talking. It stops at once
+- **Interrupting:** press Enter while it's talking. It stops at once
   and listens for your new command. Today's conversation keeps only the part of
   the answer that had been sent before you interrupted, marked as
   interrupted.
 - **Settings:**
-  - `[client] interrupt_with_wake_word`: set it to `false` if the assistant's
-    own voice sets off the wake word. That can happen if it says a word that
-    sounds like yours, or if the speaker sits close to the mic.
+  - `[client] interrupt_with_trigger`: set it to `false` to stop Enter from
+    interrupting a reply that is playing.
   - `[server] stream_replies`: set it to `false` to send whole replies, as
     before.
 - **Checking the timing:** `python -m tools.text_client "a question"` shows
@@ -165,9 +159,6 @@ set `[client.wake_word] provider = "keyboard"` and press Enter to talk.
 
 All of these are in `secure.config`:
 
-- **Wake word false triggers or misses**: `threshold` in
-  `[client.wake_word.custom_cnn]`. Recording more negative samples (TV, talking)
-  helps most.
 - **Cuts you off, or waits too long**: `pause_s` and `vad_threshold` in
   `[client.recorder.silero_vad]`.
 - **Slow replies**: keep `effort = "low"` in `[llm.claude]`, or try a faster

@@ -1,9 +1,9 @@
 """Raspberry Pi voice client.
 
-Wake word -> record one command -> send to the VPS -> play the reply sentence
-by sentence as it arrives -> back to listening. Saying the wake word while it
-talks cuts it off and starts a new command. Every step is a provider chosen
-in secure.config.
+Press Enter -> record one command -> send to the VPS -> play the reply sentence
+by sentence as it arrives -> back to waiting. Pressing Enter while it talks
+cuts it off and starts a new command. Every step is a provider chosen in
+secure.config (the trigger, the recorder, the speaker...).
 
 Run from the repo root:  python -m pi_client.main
 """
@@ -39,7 +39,7 @@ class VoiceClient:
         self.conn = conn
         # Announcements (reminders) that arrived mid-turn; played after it.
         self.pending: list[dict] = []
-        # Set by the wake word detector.
+        # Set by the trigger (Enter).
         self.triggered = threading.Event()
         # After an interruption, the rest of that reply is ignored until the
         # server confirms with "cancelled".
@@ -64,13 +64,13 @@ class VoiceClient:
             self.parts.player.play_cue("error")
 
     def listen(self) -> None:
-        """(Re)start the wake word detector."""
-        self.parts.wake_word.stop()
+        """(Re)start waiting for the trigger."""
+        self.parts.trigger.stop()
         self.triggered.clear()
-        self.parts.wake_word.start(self.triggered.set)
+        self.parts.trigger.start(self.triggered.set)
 
     def release_mic(self) -> None:
-        self.parts.wake_word.stop()
+        self.parts.trigger.stop()
         # The short pause lets the audio driver settle (see plugins/voiceassistant.py).
         time.sleep(0.1)
 
@@ -100,7 +100,7 @@ class VoiceClient:
 
     def handle_turn(self) -> bool:
         """Record one command and play the answer. Returns True if the user
-        interrupted the answer with the wake word (start a new turn now)."""
+        interrupted the answer with the trigger (start a new turn now)."""
         player = self.parts.player
         recorder = self.parts.recorder
         player.play_cue("listening")
@@ -160,7 +160,7 @@ class VoiceClient:
                 ])
 
     def _receive_reply(self, speech: ReplyPlayer) -> bool:
-        interruptible = self.settings.interrupt_with_wake_word
+        interruptible = self.settings.interrupt_with_trigger
         listening = False
         finished = False
         deadline = time.monotonic() + self.settings.reply_timeout_s
@@ -200,7 +200,7 @@ class VoiceClient:
                             "first_chunk")
                 speech.put(event)
                 if interruptible and not listening:
-                    # The mic is free while the reply plays: listen for the wake word.
+                    # While the reply plays, wait for the trigger to interrupt it.
                     self.listen()
                     listening = True
             elif kind == "reply_end":
@@ -217,12 +217,12 @@ class VoiceClient:
         try:
             while True:
                 if self.triggered.wait(timeout=0.2):
-                    print("[Client] Wake word detected!")
+                    print("[Client] Listening...")
                     timing.begin("client", "turn")
-                    timing.mark("client", "wake word heard")
-                    # Release the mic before recording.
+                    timing.mark("client", "trigger pressed")
+                    # Release the trigger (and the mic, if it used it) before recording.
                     self.release_mic()
-                    timing.mark("client", "mic released by the wake word detector")
+                    timing.mark("client", "trigger released")
                     try:
                         while self.handle_turn():  # an interruption starts a new turn
                             print("[Client] Go ahead...")
@@ -234,8 +234,7 @@ class VoiceClient:
                     continue
 
                 # Anything the server sends between turns (a reminder, or a late
-                # reply) is played with the wake word paused so the speaker
-                # can't trigger it.
+                # reply) is played with the trigger paused.
                 try:
                     event = self.conn.inbox.get_nowait()
                 except queue.Empty:
@@ -243,13 +242,13 @@ class VoiceClient:
                 if self._stale(event):
                     continue
                 if event.get("type") in UNPROMPTED_EVENTS:
-                    self.parts.wake_word.stop()
+                    self.parts.trigger.stop()
                     self.play_event(event)
                     self.listen()
         except KeyboardInterrupt:
             print("\n[Client] Shutting down...")
         finally:
-            self.parts.wake_word.stop()
+            self.parts.trigger.stop()
             self.conn.close()
 
 

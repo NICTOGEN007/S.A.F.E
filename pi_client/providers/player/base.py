@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-# Cue names the client plays: wake word heard / command captured / something failed.
+# Cue names the client plays: ready to listen / command captured / something failed.
 CUES = ("listening", "done", "error")
 
 

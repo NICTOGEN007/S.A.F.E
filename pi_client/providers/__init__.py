@@ -3,11 +3,8 @@ in the matching folder and listing it here."""
 
 from core.registry import Registry
 
-WAKE_WORD = Registry("wake word", {
-    "custom_cnn": "pi_client.providers.wake_word.custom_cnn:CustomCNNWakeWord",
-    "keyboard": "pi_client.providers.wake_word.keyboard:KeyboardWakeWord",
-    "openwakeword": "pi_client.providers.wake_word.openwakeword:OpenWakeWord",
-    "porcupine": "pi_client.providers.wake_word.porcupine:PorcupineWakeWord",
+TRIGGER = Registry("trigger", {
+    "keyboard": "pi_client.providers.trigger.keyboard:KeyboardTrigger",
 })
 
 RECORDER = Registry("recorder", {

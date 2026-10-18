@@ -1,5 +1,4 @@
-"""Press Enter instead of saying the wake word. Handy for testing before your
-wake word is trained, or for a push-to-talk setup."""
+"""Press Enter to talk."""
 
 from __future__ import annotations
 
@@ -8,14 +7,14 @@ import threading
 from typing import Callable
 
 
-class KeyboardWakeWord:
+class KeyboardTrigger:
     def __init__(self, prompt: str = "(press Enter to talk)") -> None:
         self._prompt = prompt
         self._callback: Callable[[], None] | None = None
         self._reader: threading.Thread | None = None
 
-    def start(self, on_detected: Callable[[], None]) -> None:
-        self._callback = on_detected
+    def start(self, on_triggered: Callable[[], None]) -> None:
+        self._callback = on_triggered
         print(self._prompt)
         # One reader thread for the process lifetime: a blocked readline()
         # can't be interrupted, so stop() just disarms the callback.

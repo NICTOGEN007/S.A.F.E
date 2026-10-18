@@ -6,9 +6,6 @@ numpy
 # Audio I/O (also: sudo apt install libportaudio2 libsndfile1)
 sounddevice
 soundfile
-# wake_word = custom_cnn (plugins/wake_word.py)
-torch
-librosa
 # recorder = silero_vad
 silero-vad
 onnxruntime

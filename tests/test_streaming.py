@@ -1,5 +1,5 @@
 """Phase 4: replies spoken sentence by sentence as they're written, and
-interrupting a reply with the wake word."""
+interrupting a reply with the trigger."""
 
 from __future__ import annotations
 
@@ -297,12 +297,12 @@ class FakeConn:
         return True
 
 
-class FakeWakeWord:
+class FakeTrigger:
     def __init__(self):
         self.callback = None
 
-    def start(self, on_detected):
-        self.callback = on_detected
+    def start(self, on_triggered):
+        self.callback = on_triggered
 
     def stop(self):
         self.callback = None
@@ -330,12 +330,12 @@ def make_client(play_s=0.0, interrupt=True):
     from pi_client.settings import ClientComponents, ClientSettings
 
     parts = ClientComponents(
-        wake_word=FakeWakeWord(),
+        trigger=FakeTrigger(),
         recorder=SimpleNamespace(record=lambda: b"RIFF"),
         player=FakePlayer(play_s),
         fallback_voice=SimpleNamespace(speak=lambda text: None),
     )
-    cfg = ClientSettings("ws://x", TOKEN, reply_timeout_s=5, interrupt_with_wake_word=interrupt)
+    cfg = ClientSettings("ws://x", TOKEN, reply_timeout_s=5, interrupt_with_trigger=interrupt)
     return VoiceClient(cfg, parts, FakeConn())
 
 
@@ -352,16 +352,16 @@ def test_pi_plays_chunks_in_order():
     assert client.conn.sent == ["audio"]
 
 
-def test_pi_wake_word_interrupts_and_ignores_the_rest():
+def test_pi_trigger_interrupts_and_ignores_the_rest():
     client = make_client(play_s=5)  # the first sentence would play for 5 seconds
     client.conn.script = [chunk("A long first sentence.")]
 
-    def say_wake_word():
-        while client.parts.wake_word.callback is None:  # listening starts with the first chunk
+    def press_enter():
+        while client.parts.trigger.callback is None:  # waiting starts with the first chunk
             time.sleep(0.01)
-        client.parts.wake_word.callback()
+        client.parts.trigger.callback()
 
-    threading.Thread(target=say_wake_word, daemon=True).start()
+    threading.Thread(target=press_enter, daemon=True).start()
     started = time.monotonic()
     assert client.handle_turn() is True
     assert time.monotonic() - started < 2  # playback was cut off
@@ -381,7 +381,7 @@ def test_pi_without_interrupt_does_not_listen_during_replies():
     client = make_client(interrupt=False)
     client.conn.script = [chunk("Hello."), {"type": "reply_end", "text": "Hello."}]
     assert client.handle_turn() is False
-    assert client.parts.wake_word.callback is None
+    assert client.parts.trigger.callback is None
 
 
 def test_pi_still_handles_a_whole_reply():
@@ -514,11 +514,3 @@ async def test_ollama_error_partway_through_a_stream():
 
         with pytest.raises(Exception, match="out of memory"):
             await llm.generate("S", [{"role": "user", "content": "x"}], on_text=on_text)
-
-
-def test_missing_wake_word_model_says_what_to_do(tmp_path):
-    from core.registry import ConfigError
-    from pi_client.providers.wake_word.custom_cnn import CustomCNNWakeWord
-
-    with pytest.raises(ConfigError, match="keyboard"):
-        CustomCNNWakeWord(model_path=str(tmp_path / "missing.pt"))

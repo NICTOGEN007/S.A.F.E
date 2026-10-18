@@ -214,7 +214,7 @@ class StreamingRecorder:
 def make_client(recorder, stream_audio=True):
     from pi_client.main import VoiceClient
     from pi_client.settings import ClientComponents, ClientSettings
-    from tests.test_streaming import FakeConn, FakePlayer, FakeWakeWord
+    from tests.test_streaming import FakeConn, FakePlayer, FakeTrigger
 
     class Conn(FakeConn):
         def send_event(self, event):
@@ -231,7 +231,7 @@ def make_client(recorder, stream_audio=True):
                     self.inbox.put(e)
             return True
 
-    parts = ClientComponents(wake_word=FakeWakeWord(), recorder=recorder, player=FakePlayer(),
+    parts = ClientComponents(trigger=FakeTrigger(), recorder=recorder, player=FakePlayer(),
                              fallback_voice=SimpleNamespace(speak=lambda text: None))
     client = VoiceClient(ClientSettings("ws://x", TOKEN, reply_timeout_s=5, stream_audio=stream_audio),
                          parts, Conn())

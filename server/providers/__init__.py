@@ -17,6 +17,7 @@ STT = Registry("stt", {
     "groq": "server.providers.stt.openai:GroqSTT",
     "google_web": "server.providers.stt.google_web:GoogleWebSTT",
     "faster_whisper": "server.providers.stt.faster_whisper:FasterWhisperSTT",
+    "sttd": "server.providers.stt.sttd:SttdSTT",
     "assemblyai": "server.providers.stt.assemblyai:AssemblyAISTT",
     "speechmatics": "server.providers.stt.speechmatics:SpeechmaticsSTT",
     "gladia": "server.providers.stt.gladia:GladiaSTT",

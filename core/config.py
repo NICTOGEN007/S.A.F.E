@@ -39,7 +39,7 @@ def load_config(path: str | None = None, env_file: str | None = ".env") -> dict[
 
 
 def section(config: dict[str, Any], dotted: str) -> dict[str, Any]:
-    """``section(cfg, "client.wake_word")`` -> that table, or {} if absent."""
+    """``section(cfg, "client.trigger")`` -> that table, or {} if absent."""
     node: Any = config
     for key in dotted.split("."):
         node = node.get(key, {}) if isinstance(node, dict) else {}
