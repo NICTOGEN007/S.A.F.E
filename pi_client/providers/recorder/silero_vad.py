@@ -44,7 +44,7 @@ class SileroVADRecorder:
         import sounddevice as sd
         from silero_vad import VADIterator
 
-        from plugins.wake_word import _suppress_alsa_errors
+        from core.alsa import suppress_alsa_errors
 
         vad = VADIterator(
             self._model,
@@ -63,7 +63,7 @@ class SileroVADRecorder:
         started = time.monotonic()
         speech_started = 0.0
 
-        with _suppress_alsa_errors():
+        with suppress_alsa_errors():
             stream = sd.InputStream(
                 samplerate=SAMPLE_RATE,
                 channels=1,

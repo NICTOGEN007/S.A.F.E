@@ -10,14 +10,18 @@ Two backends are provided:
   from being picked up. faster-whisper then transcribes locally, and
   low-confidence results are dropped to cut down on hallucinated text.
   Requires ``pip install faster-whisper silero-vad sounddevice``.
+  [standalone] stt in secure.config chooses the engine that does the
+  transcribing: "sttd" (GPU, see server/providers/stt/sttd.py) or the
+  original "faster_whisper" code in this file.
 """
 
 from __future__ import annotations
 
 import os
 import queue
+import sys
 import threading
-from contextlib import contextmanager
+from pathlib import Path
 from typing import Callable
 
 import speech_recognition as sr
@@ -51,6 +55,43 @@ PHRASE_TIME_LIMIT: float | None = 5
 
 
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:  # so `python plugins/sst.py` can import core/ and server/
+    sys.path.insert(0, str(REPO_ROOT))
+
+from core.alsa import suppress_alsa_errors as _suppress_alsa_errors  # noqa: E402
+
+# The sttd engine (server/providers/stt/sttd.py), loaded once and kept.
+_sttd_engine = None
+
+
+def _use_sttd() -> bool:
+    """True if [standalone] stt = "sttd" in secure.config. Without the file or
+    the setting this stays on the original faster-whisper code below."""
+    from core.config import load_config, section
+    from core.registry import ConfigError
+
+    try:
+        config = load_config(os.environ.get("SECURE_CONFIG") or str(REPO_ROOT / "secure.config"), env_file=None)
+    except ConfigError:
+        return False
+    return section(config, "standalone").get("stt", "faster_whisper") == "sttd"
+
+
+def _get_sttd():
+    """The sttd engine, built from the [stt.sttd] options in secure.config."""
+    global _sttd_engine
+    if _sttd_engine is None:
+        from core.config import load_config, section
+        from server.providers import STT
+
+        config = load_config(os.environ.get("SECURE_CONFIG") or str(REPO_ROOT / "secure.config"), env_file=None)
+        print("  -> [SST] Loading the sttd Whisper model (this takes a moment)...")
+        _sttd_engine = STT.create("sttd", section(config, "stt.sttd"))
+        print(f"  -> [SST] sttd ready: {_sttd_engine.model_name} on {_sttd_engine.device}")
+    return _sttd_engine
+
+
 def preload_sst_models(model_size: str = "small.en", device: str = "cpu", compute_type: str = "int8") -> None:
     """Pre-loads the heavy AI models into RAM at startup so they don't delay the first transcription."""
     global _whisper_model, _vad_model
@@ -58,25 +99,13 @@ def preload_sst_models(model_size: str = "small.en", device: str = "cpu", comput
     from faster_whisper import WhisperModel
     from silero_vad import load_silero_vad
 
-    if _whisper_model is None:
+    if _use_sttd():
+        _get_sttd()
+    elif _whisper_model is None:
         _whisper_model = WhisperModel(model_size, device=device, compute_type=compute_type)
     if _vad_model is None:
         _vad_model = load_silero_vad(onnx=True)
     print("  -> [System] Speech-to-Text models are ready!")
-
-@contextmanager
-def _suppress_alsa_errors():
-    """Silence noisy ALSA/JACK stderr spam that PortAudio prints on Linux
-    when it probes for devices/backends that don't exist (harmless)."""
-    devnull = os.open(os.devnull, os.O_WRONLY)
-    old_stderr = os.dup(2)
-    os.dup2(devnull, 2)
-    try:
-        yield
-    finally:
-        os.dup2(old_stderr, 2)
-        os.close(devnull)
-        os.close(old_stderr)
 
 
 def transcribe_continuously(
@@ -150,7 +179,12 @@ def transcribe_continuously_offline(
         raise ValueError("Silero VAD only supports 8000 or 16000 Hz")
     frame_size = 512 if sample_rate == 16000 else 256
 
-    if _whisper_model is None:
+    use_sttd = _use_sttd()
+    if use_sttd and sample_rate != 16000:
+        raise ValueError("The sttd engine needs sample_rate=16000")
+    if use_sttd:
+        sttd = _get_sttd()
+    elif _whisper_model is None:
         print("  -> [SST] Loading Whisper model into RAM (this takes a moment)...")
         _whisper_model = WhisperModel(model_size, device=device, compute_type=compute_type)
     if _vad_model is None:
@@ -172,6 +206,11 @@ def transcribe_continuously_offline(
 
     def _transcribe(samples: "np.ndarray") -> None:
         if len(samples) / sample_rate < MIN_SPEECH_DURATION_S:
+            return
+        if use_sttd:
+            text = sttd.transcribe_audio(samples)
+            if text:
+                on_transcript(text)
             return
         segments, _ = _whisper_model.transcribe(
             samples, language="en", vad_filter=True

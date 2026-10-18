@@ -1,7 +1,7 @@
 """Swappable components ("providers").
 
 Every replaceable part of the assistant (the AI model, speech-to-text,
-text-to-speech, wake word, ...) is looked up by name in a ``Registry``.
+text-to-speech, the trigger, ...) is looked up by name in a ``Registry``.
 Built-in providers are imported lazily, so a provider's dependencies only need
 to be installed if you actually select it in ``secure.config``.
 

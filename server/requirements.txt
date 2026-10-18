@@ -14,3 +14,4 @@ ddgs>=9
 # Optional, only for the provider you select in secure.config:
 #   stt = google_web       -> SpeechRecognition
 #   stt = faster_whisper   -> faster-whisper soundfile
+#   stt = sttd             -> faster-whisper "av<17", plus nvidia-cublas-cu12 nvidia-cudnn-cu12 to use the GPU

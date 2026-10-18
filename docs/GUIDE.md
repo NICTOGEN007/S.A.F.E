@@ -28,7 +28,7 @@ bash and fish without activating the venv. If you've activated it
 
 A personal voice assistant in two halves:
 
-- **The client** listens for your wake word, records what you say, and plays
+- **The client** waits for you to press Enter, records what you say, and plays
   the answer. It's meant for a Raspberry Pi, but runs on any computer with a
   mic and speaker (`pi_client/`).
 - **The server** turns your speech into text, asks the AI model, turns the
@@ -44,8 +44,8 @@ search and notifications are also swappable "providers", chosen in
 ```
  ┌──────────────── client (Pi or your PC) ─────────────────┐        ┌──────────────────── server (VPS or your PC) ──────────────────────┐
  │                                                         │        │                                                                   │
- │  wake word ──► recorder ──► audio chunks ───────────────┼──WS───►│  speech-to-text ──► agent ──► AI model ◄──► tools                 │
- │  (custom_cnn)   (silero VAD)  sent while you talk        │        │  (Deepgram)          │        (Ollama)       (memory, search,     │
+ │  Enter key ──► recorder ──► audio chunks ───────────────┼──WS───►│  speech-to-text ──► agent ──► AI model ◄──► tools                 │
+ │  (trigger)      (silero VAD)  sent while you talk        │        │  (Deepgram)          │        (Ollama)       (memory, search,     │
  │                                                         │        │                      │                       spending)           │
  │  speaker ◄── reply player ◄── sentence + WAV ◄──────────┼──WS────┤  text-to-speech ◄── sentence splitter                            │
  │  (sounddevice)  (plays in order, interruptible)         │        │  (Piper)                                                          │
@@ -62,7 +62,7 @@ What it can do:
 - Search the web for news, weather and anything recent.
 - Speak the answer sentence by sentence while it's still being written, so
   you hear the start quickly.
-- Stop talking when you say the wake word over it, and listen again.
+- Stop talking when you press Enter over it, and listen again.
 - Keep track of what paid services cost and stop at daily and monthly limits.
 
 There's also the original fully offline assistant (`main.py` and `plugins/`),
@@ -112,8 +112,8 @@ Also set `DEEPGRAM_API_KEY` (speech-to-text). Everything else is optional.
 [client]
 server_url = "ws://127.0.0.1:8765/ws"
 
-[client.wake_word]
-provider = "keyboard"     # press Enter to talk, until you've trained a wake word
+[client.trigger]
+provider = "keyboard"     # press Enter to talk
 ```
 
 **5. Check each part, then run:**
@@ -168,9 +168,9 @@ without the server. Audio is saved in `data/debug/`. Full guide:
 | `... stt --stream` | Uses the live mode the server uses while you talk, and shows how soon after you stop the text is ready. |
 | `venv/bin/python -m tools.debug search "query"` | Runs a web search and lists the results. |
 | `venv/bin/python -m tools.debug notify "text"` | Sends a test notification (e.g. to Telegram). |
-| `venv/bin/python -m tools.debug mic` | Records one command the way the client does after the wake word, then plays it back. |
+| `venv/bin/python -m tools.debug mic` | Records one command the way the client does after you press Enter, then plays it back. |
 | `venv/bin/python -m tools.debug speaker [file.wav]` | Plays the three cues (and a WAV file if given). |
-| `venv/bin/python -m tools.debug wake` | Prints a line every time the wake word is heard. Ctrl+C stops. |
+| `venv/bin/python -m tools.debug trigger` | Prints a line every time you press Enter to talk. Ctrl+C stops. |
 
 Options for every `tools.debug` command:
 
@@ -202,22 +202,6 @@ The server must be running (e.g. `./start.sh --server`).
 | `... text_client --wav question.wav` | Sends a recording as if you'd spoken it (tests speech-to-text through the server). |
 | `... --url wss://assistant.example.com/ws` | Talks to a remote server instead of the local one. |
 | `... --out answer.wav` | Where to save the reply's audio. |
-
-### Training the wake word
-
-Run on the machine whose mic you'll use. It learns your voice saying your
-chosen word.
-
-| Command | What it does |
-|---|---|
-| `venv/bin/python plugins/wake_word.py record positive 25` | Records 25 samples of you saying the wake word (press Enter before each). |
-| `venv/bin/python plugins/wake_word.py record negative 50` | Records 50 samples of anything else: silence, background noise, other words. |
-| `venv/bin/python plugins/wake_word.py train` | Trains the model and writes `wake_word_model.pt`. |
-| `venv/bin/python plugins/wake_word.py listen` | Tests it: prints each detection. (`tools.debug wake` does the same through the client's settings.) |
-
-Then set `[client.wake_word] provider = "custom_cnn"`. Too many false
-triggers → raise `threshold` (0.85 by default); missed → lower it or
-record more samples.
 
 ### The AI model (Ollama)
 
@@ -265,13 +249,11 @@ Following "remind me to call mum at five" from your mouth to the speaker.
 
 ### On the client (`pi_client/`)
 
-1. **Waiting for the wake word.** `VoiceClient.run()` in `pi_client/main.py`
-   starts the wake word detector (`providers/wake_word/custom_cnn.py`, which
-   uses the neural network in `plugins/wake_word.py`). It listens on a
-   background thread, scoring the last 1.2 seconds of audio ten times a
-   second. When the score passes `threshold`, it sets the `triggered` event.
-2. **Handing over the microphone.** Only one thing can use the mic at a
-   time, so the detector is stopped (`release_mic`) before recording.
+1. **Waiting for Enter.** `VoiceClient.run()` in `pi_client/main.py` starts
+   the trigger (`providers/trigger/keyboard.py`). A background thread reads
+   the terminal, and each Enter sets the `triggered` event.
+2. **Handing over.** The trigger is stopped (`release_mic`) before recording,
+   so a trigger that uses the microphone never competes with the recorder.
 3. **Recording.** `handle_turn()` plays the "listening" cue and calls the
    recorder (`providers/recorder/silero_vad.py`). The Silero voice-activity
    model decides when speech starts and when you've stopped (after `pause_s`
@@ -284,8 +266,8 @@ Following "remind me to call mum at five" from your mouth to the speaker.
    events in an inbox queue. Each `reply_chunk` (one sentence plus its WAV)
    goes to `ReplyPlayer` (`reply_player.py`), which plays sentences in order
    on another thread while more are still arriving.
-6. **Interrupting.** As soon as the first sentence arrives, the wake word
-   detector is started again. If you say the wake word, the client stops
+6. **Interrupting.** As soon as the first sentence arrives, the trigger is
+   started again. If you press Enter, the client stops
    playback, sends `cancel`, and starts a new turn. Leftover sentences from
    the old answer are ignored until the server confirms with `cancelled`.
 
@@ -463,7 +445,6 @@ secure.config            all settings: which provider for each part, and their o
 .env.example             template for .env: API keys and the device token
 start.sh                 runs the server and the client together on one machine
 main.py, plugins/        the original fully offline assistant (still works on its own)
-  plugins/wake_word.py     record samples, train and run the custom wake word network
   plugins/sst.py           offline speech-to-text (faster-whisper) used by main.py
   plugins/tts.py           offline text-to-speech used by main.py
   plugins/voiceassistant.py  the offline assistant's main loop
@@ -498,7 +479,7 @@ data/                    created at runtime: memory, spending, voices, logs (nev
 | `settings.py` | `ServerSettings` from the config; builds the memory store and the budget. |
 | `components.py` | Builds the chosen AI, speech-to-text, text-to-speech, notification and search providers. |
 | `providers/llm/` | `claude.py` (Claude API, streaming, built-in web search, fallbacks), `openai_compatible.py` (OpenAI-style APIs and `OllamaLLM`), `echo.py` (repeats you, for testing), `gemini.py` (placeholder). |
-| `providers/stt/` | `deepgram.py` (with live streaming), `openai.py` (also Groq), `google_web.py`, `faster_whisper.py`, and placeholders. |
+| `providers/stt/` | `deepgram.py` (with live streaming), `openai.py` (also Groq), `google_web.py`, `faster_whisper.py`, `sttd.py` (local GPU Whisper from your Speech-to-Text repo), and placeholders. |
 | `providers/tts/` | `piper.py` (free, local), `openai.py`, `none.py` (client speaks offline), and placeholders. |
 | `providers/search/` | `duckduckgo.py`, `tavily.py`, `brave.py`, `searxng.py`, and placeholders; `base.py` has `SearchResult`. |
 | `providers/notify/` | `telegram.py`, `console.py` (log only), `whatsapp.py` (placeholder). |
@@ -508,11 +489,11 @@ data/                    created at runtime: memory, spending, voices, logs (nev
 
 | File | Purpose |
 |---|---|
-| `main.py` | `VoiceClient`: the wake word → record → send → play loop, interruption, announcements. |
+| `main.py` | `VoiceClient`: the Enter → record → send → play loop, interruption, announcements. |
 | `connection.py` | The WebSocket on a background thread with automatic reconnection; merges each message with the audio that follows it. |
 | `reply_player.py` | Plays an answer's sentences in order while more arrive; stops instantly when interrupted. |
 | `settings.py` | `ClientSettings` and building the client's providers. |
-| `providers/wake_word/` | `custom_cnn.py` (your trained model), `keyboard.py` (press Enter), placeholders for openWakeWord and Porcupine. |
+| `providers/trigger/` | `keyboard.py` (press Enter). Add your own here: see `base.py`. |
 | `providers/recorder/` | `silero_vad.py` (records until you stop talking, can stream), `fixed_duration.py`, `wav.py` (audio conversion). |
 | `providers/player/` | `sounddevice_player.py` (cues and WAV playback), `none.py`. |
 | `providers/fallback_voice/` | `pyttsx3_voice.py` (offline voice for when the server can't speak), `print_voice.py`. |
@@ -555,13 +536,14 @@ after it (`[stt.deepgram]`) holds its options. Unused tables are ignored.
 | `[memory]` | Where the files go, `day_starts_at`, limits on facts and notes. |
 | `[reminders]` | `max_pending`, `check_interval_s`. |
 | `[llm]` | The AI model: `ollama`, `claude`, `openai_compatible`, `echo`. Options: model, `max_tokens`, `timeout_s`, `temperature`, `tools`, `stream`. |
-| `[stt]` | Speech-to-text: `deepgram`, `openai`, `groq`, `google_web`, `faster_whisper`. |
+| `[stt]` | Speech-to-text: `deepgram`, `openai`, `groq`, `google_web`, `faster_whisper`, `sttd`. |
+| `[standalone]` | `python main.py` (no server): `stt = "sttd"` or `"faster_whisper"` picks the local engine in `plugins/sst.py`; `sttd` takes its options from `[stt.sttd]`. |
 | `[tts]` | Text-to-speech: `piper` (`voice`, `speed`, `volume`), `openai`, `none`. |
 | `[notify]` | Where reminders are also sent: `telegram`, `console`. |
 | `[search]` | Web search: `duckduckgo`, `tavily`, `brave`, `searxng`, `builtin` (Claude only), `none`; `max_results`. |
 | `[budget]` | `enabled`, `daily_usd`, `monthly_usd` (0 = no limit), `warn_at_percent`, and `[budget.prices]`. |
-| `[client]` | `server_url`, `token_env`, `reply_timeout_s`, `interrupt_with_wake_word`, `stream_audio`. |
-| `[client.wake_word]` | `custom_cnn` (`model_path`, `threshold`, `cooldown_s`, `device`), `keyboard`. |
+| `[client]` | `server_url`, `token_env`, `reply_timeout_s`, `interrupt_with_trigger`, `stream_audio`. |
+| `[client.trigger]` | What starts listening: `keyboard` (`prompt`). |
 | `[client.recorder]` | `silero_vad` (`vad_threshold`, `pause_s`, `listen_timeout_s`, `max_utterance_s`, `device`), `fixed_duration`. |
 | `[client.player]` | `sounddevice` (`device`, `cue_volume`, `cues`), `none`. |
 | `[client.fallback_voice]` | `pyttsx3`, `print`. |
@@ -591,7 +573,6 @@ All under `data/` (ignored by git):
 | `data/logs/server.log` | The server log when started by `start.sh`. | Yes. |
 | `data/debug/` | Audio saved by `tools.debug`. | Yes. |
 | `reply.wav` | The last reply saved by `tools.text_client`. | Yes. |
-| `wake_word_model.pt`, `wake_word_data/` | Your trained wake word and its samples. | Only if you'll retrain. |
 
 ---
 
@@ -622,7 +603,6 @@ After any change, run `venv/bin/python -m pytest`.
 |---|---|
 | "Sorry, I'm having trouble thinking right now" | The AI model request failed. `tools.debug llm -v` shows why. With Ollama: `404` = model not installed under that name (`ollama list`, `ollama pull ...`); connection refused = Ollama isn't running. |
 | `fish: Unknown command: pip` | uv venvs have no pip: `uv pip install --python venv/bin/python ...`. |
-| "Wake word model ... not found" | Train it (section 3), or use `provider = "keyboard"`. |
 | "Didn't catch that" every time | Check the mic with `tools.debug mic` and the transcript with `tools.debug stt`. |
 | Slow answers | `./start.sh --timing`; see "Finding what's slow" in [debugging.md](debugging.md). |
 | It never answers about recent news | Web search is off or failing: `tools.debug search "news"`. |

@@ -15,7 +15,7 @@ Client parts (the Pi, or this machine when it plays the Pi's role):
 
     python -m tools.debug mic                      # record one command, play it back
     python -m tools.debug speaker                  # play the cues and a test sentence
-    python -m tools.debug wake                     # print each time the wake word is heard
+    python -m tools.debug trigger                  # print each time you press Enter to talk
 
 Options for every command:
 
@@ -64,7 +64,7 @@ PARTS = {
     "notify": ("notify", "console"),
     "mic": ("client.recorder", "silero_vad"),
     "speaker": ("client.player", "sounddevice"),
-    "wake": ("client.wake_word", "custom_cnn"),
+    "trigger": ("client.trigger", "keyboard"),
 }
 
 
@@ -510,22 +510,22 @@ async def cmd_speaker(args, config: dict, http: httpx.AsyncClient) -> bool:
     return True
 
 
-async def cmd_wake(args, config: dict, http: httpx.AsyncClient) -> bool:
-    from pi_client.providers import WAKE_WORD
+async def cmd_trigger(args, config: dict, http: httpx.AsyncClient) -> bool:
+    from pi_client.providers import TRIGGER
 
-    name, options = provider_choice(config, "client.wake_word", "custom_cnn")
-    print(f"Wake word: {describe(config, 'client.wake_word', 'custom_cnn')}")
-    detector = WAKE_WORD.create(name, options)
+    name, options = provider_choice(config, "client.trigger", "keyboard")
+    print(f"Trigger: {describe(config, 'client.trigger', 'keyboard')}")
+    detector = TRIGGER.create(name, options)
     clock = Clock()
     count = 0
 
     def heard() -> None:
         nonlocal count
         count += 1
-        print(f"  {clock.stamp()} wake word heard ({count})", flush=True)
+        print(f"  {clock.stamp()} triggered ({count})", flush=True)
 
     detector.start(heard)
-    print("Listening. Say the wake word a few times; Ctrl+C to stop.")
+    print("Waiting. Press Enter a few times; Ctrl+C to stop.")
     try:
         while True:
             await asyncio.sleep(1)
@@ -535,7 +535,7 @@ async def cmd_wake(args, config: dict, http: httpx.AsyncClient) -> bool:
 
 COMMANDS = {
     "llm": cmd_llm, "tts": cmd_tts, "stt": cmd_stt, "search": cmd_search, "notify": cmd_notify,
-    "mic": cmd_mic, "speaker": cmd_speaker, "wake": cmd_wake,
+    "mic": cmd_mic, "speaker": cmd_speaker, "trigger": cmd_trigger,
 }
 
 
@@ -578,7 +578,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("speaker", parents=[common], help="play the cues (and optionally a WAV)")
     p.add_argument("wav", nargs="?", help="a WAV file to play too")
 
-    sub.add_parser("wake", parents=[common], help="print each time the wake word is heard")
+    sub.add_parser("trigger", parents=[common], help="print each time you press Enter to talk")
     return parser
 
 
@@ -608,7 +608,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Config problem: {exc}")
         return 1
     except ModuleNotFoundError as exc:
-        reqs = "pi_client" if args.command in ("mic", "speaker", "wake") else "server"
+        reqs = "pi_client" if args.command in ("mic", "speaker", "trigger") else "server"
         print(f"Missing package: {exc.name}. Install it with: uv pip install --python venv/bin/python -r {reqs}/requirements.txt")
         return 1
     except Exception as exc:

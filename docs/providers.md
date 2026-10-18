@@ -21,11 +21,11 @@ needs (e.g. `faster-whisper`) only has to be installed if you use that provider.
 | Component | Section | Working | Placeholder (fill in to use) |
 |---|---|---|---|
 | AI model | `[llm]` | `claude`, `ollama` (local), `openai_compatible` (OpenAI, Groq, OpenRouter, LM Studio, llama.cpp, vLLM), `echo` (test) | `gemini` |
-| Speech-to-text | `[stt]` | `deepgram`, `openai`, `groq`, `google_web` (free), `faster_whisper` (local) | `assemblyai`, `speechmatics`, `gladia`, `google_cloud`, `azure`, `elevenlabs` |
+| Speech-to-text | `[stt]` | `deepgram`, `openai`, `groq`, `google_web` (free), `faster_whisper` (local, CPU), `sttd` (local, GPU) | `assemblyai`, `speechmatics`, `gladia`, `google_cloud`, `azure`, `elevenlabs` |
 | Text-to-speech | `[tts]` | `piper` (free, on the VPS), `openai`, `none` (Pi speaks offline) | `elevenlabs`, `google_cloud`, `azure` |
 | Notifications | `[notify]` | `telegram`, `console` | `whatsapp` |
 | Web search | `[search]` | `builtin` (Claude's own), `tavily`, `brave`, `searxng`, `duckduckgo`, `none` | `serpapi`, `exa` |
-| Wake word (Pi) | `[client.wake_word]` | `custom_cnn` (your trained model), `keyboard` (press Enter) | `openwakeword`, `porcupine` |
+| Trigger (Pi) | `[client.trigger]` | `keyboard` (press Enter) | |
 | Recorder (Pi) | `[client.recorder]` | `silero_vad`, `fixed_duration` | |
 | Speaker (Pi) | `[client.player]` | `sounddevice`, `none` | |
 | Offline voice (Pi) | `[client.fallback_voice]` | `pyttsx3`, `print` | |
@@ -72,8 +72,41 @@ api_key_env = "GEMINI_API_KEY"
 unofficial Google API `plugins/sst.py` used. It's fine for personal use but
 rate-limited.
 
-**Testing the Pi without a trained wake word**: on the Pi, set
-`[client.wake_word] provider = "keyboard"` and press Enter to talk.
+**Local speech-to-text, two engines** (both free, no audio leaves the machine).
+Switch between them by changing one line, then restart:
+
+```toml
+[stt]
+provider = "sttd"            # or "faster_whisper"
+```
+
+`faster_whisper` is the simple one: `small.en` on the CPU. `sttd` is the engine
+from the Speech-to-Text repo: `large-v3-turbo` on the NVIDIA GPU (about 0.3 s
+for an 11 s question on an RTX 4060, against several seconds on the CPU), with
+an automatic fallback to a small CPU model, hints for your own words, and
+filters for text Whisper makes up from noise. Its options are in `[stt.sttd]`:
+
+```toml
+[stt.sttd]
+model = "large-v3-turbo"     # downloaded once (~1.6 GB)
+device = "auto"              # auto | cuda | cpu
+vocabulary = ["S.E.C.U.R.E"]                 # words it should favour
+replacements = { "secure" = "S.E.C.U.R.E" }  # fix words it keeps getting wrong
+```
+
+Install: `uv pip install faster-whisper nvidia-cublas-cu12 nvidia-cudnn-cu12`
+(the two `nvidia` packages are only for the GPU). The model stays loaded in
+memory, so it takes GPU memory (about 2 GB) all the time; with a local AI model
+on the same 8 GB card, check `nvidia-smi`, or set `device = "cpu"`.
+Try it alone with `python -m tools.debug stt --provider sttd`.
+
+The offline `python main.py` mode has its own switch, `[standalone] stt = "sttd"` (or
+`"faster_whisper"`), and reads the same `[stt.sttd]` options.
+
+**Starting to listen another way**: the only built-in trigger is `keyboard`
+(press Enter). To add your own (a button, a hotword, a network message), write
+a class with `start(on_triggered)` and `stop()` and select it with
+`[client.trigger] provider = "my_trigger:MyTrigger"`.
 
 ## Filling in a placeholder
 
@@ -112,7 +145,7 @@ Each folder's `base.py` is the authoritative definition.
 | Text-to-speech | `async synthesize(text) -> bytes \| None` | WAV bytes, or `None` to let the Pi speak offline |
 | Notifications | `async send(text) -> None` | raise on failure |
 | Web search | `async search(query, max_results) -> list[SearchResult]` | best first; raise on failure |
-| Wake word | `start(on_detected)`, `stop()` | `start` returns at once and listens in the background; `stop` releases the mic and is safe to call twice |
+| Trigger | `start(on_triggered)`, `stop()` | `start` returns at once and waits in the background, calling `on_triggered` each time the user asks to talk; `stop` releases anything held and is safe to call twice |
 | Recorder | `record() -> bytes \| None`; optional `on_audio` parameter | blocks; WAV bytes, or `None` if nothing was said. A recorder that accepts `on_audio` calls it with raw 16-bit PCM pieces (at its `sample_rate`) from the moment speech starts, so they can be streamed |
 | Speaker | `play_wav(wav)`, `play_cue(name)`, `stop()` | cue names: `listening`, `done`, `error`; `stop()` is called from another thread to cut playback off when you interrupt |
 | Offline voice | `speak(text)` | must not raise |

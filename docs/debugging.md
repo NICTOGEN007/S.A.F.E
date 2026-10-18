@@ -16,9 +16,9 @@ server**. Run these from the repo folder with the venv's Python (on fish:
 | Live speech-to-text | `python -m tools.debug stt --stream` | the live mode the server uses while you talk, and how soon after you stop the text is ready |
 | Web search | `python -m tools.debug search "weather in London"` | the results |
 | Notifications | `python -m tools.debug notify "test"` | sends one |
-| Microphone | `python -m tools.debug mic` | records one command (like after the wake word) and plays it back |
+| Microphone | `python -m tools.debug mic` | records one command (like after you press Enter) and plays it back |
 | Speaker | `python -m tools.debug speaker` | plays the three cues |
-| Wake word | `python -m tools.debug wake` | prints a line each time it hears the wake word |
+| Trigger | `python -m tools.debug trigger` | prints a line each time you press Enter to talk |
 
 Audio is saved in `data/debug/` so you can listen to exactly what was made or
 recorded.
@@ -50,7 +50,7 @@ AI model only:
 ```
 
 Every step prints a line with how long after the start it happened, from the
-client (wake word, recording, playback) and the server (speech-to-text, each
+client (trigger, recording, playback) and the server (speech-to-text, each
 AI request, tools, text-to-speech), and each turn ends with a summary:
 
 ```
