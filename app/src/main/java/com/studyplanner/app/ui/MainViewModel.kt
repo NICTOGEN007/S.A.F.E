@@ -1,8 +1,11 @@
 package com.studyplanner.app.ui
 
+import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
 import android.media.MediaPlayer
 import android.net.Uri
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.studyplanner.app.cloud.CloudBackend
@@ -20,7 +23,8 @@ import com.studyplanner.app.data.ScheduleSlot
 import com.studyplanner.app.data.SettingsStore
 import com.studyplanner.app.data.SkipDate
 import com.studyplanner.app.data.VaultItem
-import com.studyplanner.app.recording.AlarmScheduler
+import com.studyplanner.app.recording.RecorderStatus
+import com.studyplanner.app.recording.RecordingFiles
 import com.studyplanner.app.recording.TimetableService
 import com.studyplanner.app.vault.VaultFileStore
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +32,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
@@ -45,6 +50,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     val vaultState = Vault.state
     val activeProfile: StateFlow<Profile?> = Vault.activeProfile
+    val recorderStatus: StateFlow<RecorderStatus> = TimetableService.status
 
     private fun db(p: Profile) = AppDatabase.get(app, p)
     private fun settings(p: Profile) = SettingsStore(app, p)
@@ -121,21 +127,55 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         Vault.lock()
     }
 
-    // --- recording / schedule actions (REAL profile only reaches these UI controls) ---
+    // --- timetable ---
+
+    /**
+     * Re-checks the timetable against the clock and starts/stops recording to
+     * match. Needs the app in the foreground, so it runs when the app opens and
+     * after every change — never from the background.
+     */
+    fun resumeTimetable() = viewModelScope.launch {
+        val armedReal = settings(Profile.REAL).armed.first()
+        val micGranted = ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (armedReal && micGranted) TimetableService.arm(app)
+    }
+
+    private fun resyncIfReal() {
+        if (currentProfile() == Profile.REAL && armed.value) resumeTimetable()
+    }
 
     fun setArmed(value: Boolean) {
         viewModelScope.launch {
             settings(currentProfile()).setArmed(value)
-            if (value) {
-                TimetableService.arm(app)
-                AlarmScheduler.rescheduleAll(app)
-            } else {
-                TimetableService.disarm(app)
-            }
+            if (currentProfile() != Profile.REAL) return@launch
+            if (value) TimetableService.arm(app) else TimetableService.disarm(app)
         }
     }
 
     fun setBitrate(kbps: Int) = viewModelScope.launch { settings(currentProfile()).setBitrateKbps(kbps) }
+
+    fun recordTestClip() = TimetableService.test(app)
+
+    fun saveSlot(slot: ScheduleSlot) = viewModelScope.launch {
+        db(currentProfile()).scheduleDao().upsertSlot(slot)
+        resyncIfReal()
+    }
+
+    fun deleteSlot(slot: ScheduleSlot) = viewModelScope.launch {
+        db(currentProfile()).scheduleDao().deleteSlot(slot)
+        resyncIfReal()
+    }
+
+    fun addSkipDate(epochDay: Long) = viewModelScope.launch {
+        db(currentProfile()).scheduleDao().addSkipDate(SkipDate(epochDay))
+        resyncIfReal()
+    }
+
+    fun removeSkipDate(date: SkipDate) = viewModelScope.launch {
+        db(currentProfile()).scheduleDao().removeSkipDate(date)
+        resyncIfReal()
+    }
 
     // --- cloud sync config ---
 
@@ -158,36 +198,27 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         onResult(ok)
     }
 
-    fun recordTestClip() = TimetableService.test(app)
-
-    fun saveSlot(slot: ScheduleSlot) = viewModelScope.launch {
-        db(currentProfile()).scheduleDao().upsertSlot(slot)
-        if (armed.value) AlarmScheduler.rescheduleAll(app)
-    }
-
-    fun deleteSlot(slot: ScheduleSlot) = viewModelScope.launch {
-        db(currentProfile()).scheduleDao().deleteSlot(slot)
-        if (armed.value) AlarmScheduler.rescheduleAll(app)
-    }
-
-    fun addSkipDate(epochDay: Long) = viewModelScope.launch {
-        db(currentProfile()).scheduleDao().addSkipDate(SkipDate(epochDay))
-        if (armed.value) AlarmScheduler.rescheduleAll(app)
-    }
-
-    fun removeSkipDate(date: SkipDate) = viewModelScope.launch {
-        db(currentProfile()).scheduleDao().removeSkipDate(date)
-        if (armed.value) AlarmScheduler.rescheduleAll(app)
-    }
+    // --- recordings ---
 
     fun toggleKeep(recording: Recording) = viewModelScope.launch {
         db(currentProfile()).recordingDao().update(recording.copy(keepForever = !recording.keepForever))
     }
 
+    /** Pins (or unpins) every clip in a day at once. */
+    fun setKeepForAll(clips: List<Recording>, keep: Boolean) = viewModelScope.launch {
+        val dao = db(currentProfile()).recordingDao()
+        clips.filter { it.keepForever != keep }.forEach { dao.update(it.copy(keepForever = keep)) }
+    }
+
     fun deleteRecording(recording: Recording) = viewModelScope.launch(Dispatchers.IO) {
         if (_nowPlayingId.value == recording.id) stopPlayback()
-        File(recording.filePath).delete()
+        val file = File(recording.filePath)
+        file.delete()
         db(currentProfile()).recordingDao().delete(recording)
+        RecordingFiles.pruneIfEmpty(app, file.parentFile)
+        val backend = CloudBackend.from(CloudConfigStore.load(app))
+        recording.cloudId?.let { id -> runCatching { backend?.delete(id) } }
+        file.parentFile?.name?.let { day -> runCatching { backend?.deleteFolderIfEmpty(day) } }
     }
 
     // --- vault files ---
@@ -222,18 +253,34 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             stopPlayback()
             return
         }
+        play(recording)
+    }
+
+    private fun play(recording: Recording) {
         stopPlayback()
         viewModelScope.launch {
             val source = resolvePlayableFile(recording) ?: return@launch
             player = MediaPlayer().apply {
                 setDataSource(source.absolutePath)
-                setOnCompletionListener { stopPlayback() }
+                // A lecture is several hourly clips: roll on into the next one that day.
+                setOnCompletionListener { playNextAfter(recording) }
                 prepare()
                 start()
             }
             _nowPlayingId.value = recording.id
         }
     }
+
+    private fun playNextAfter(finished: Recording) {
+        val day = dayOf(finished)
+        val next = recordings.value
+            .filter { dayOf(it) == day && it.startedAt > finished.startedAt }
+            .minByOrNull { it.startedAt }
+        if (next != null) play(next) else stopPlayback()
+    }
+
+    private fun dayOf(r: Recording) =
+        java.time.Instant.ofEpochMilli(r.startedAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
 
     /** Decrypts an .enc recording into a temp cache file; plays plaintext directly. */
     private suspend fun resolvePlayableFile(recording: Recording): File? = withContext(Dispatchers.IO) {
@@ -259,7 +306,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         }
         if (!src.exists()) return@withContext null
 
-        val temp = File.createTempFile("play_", ".m4a", app.cacheDir)
+        val temp = File.createTempFile("play_", ".aac", app.cacheDir)
         try {
             FileCrypto.decrypt(src, temp, decryptor)
             decryptedTemp = temp

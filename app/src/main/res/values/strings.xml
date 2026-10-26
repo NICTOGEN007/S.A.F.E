@@ -5,7 +5,11 @@
     <string name="recording_channel_desc">Shown while your timetable is active.</string>
     <string name="recording_notification_title">Timetable active</string>
     <string name="recording_notification_text">Your planner is running.</string>
-    <string name="recording_in_progress">Recording in progress</string>
+    <string name="recording_in_progress">Class in progress</string>
+    <string name="alerts_channel_name">Timetable alerts</string>
+    <string name="alerts_channel_desc">Reminders when your timetable needs attention.</string>
     <string name="reopen_title">Open Study Planner</string>
     <string name="reopen_text">Tap to resume your timetable after restart.</string>
+    <string name="resume_title">Class time</string>
+    <string name="resume_text">%1$s is on — tap to resume your timetable.</string>
 </resources>

@@ -12,6 +12,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.studyplanner.app.data.AppDatabase
+import com.studyplanner.app.recording.RecordingFiles
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -35,7 +36,8 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             val file = File(rec.filePath)
             if (!file.exists()) continue // nothing to upload (e.g. already cleaned up)
             try {
-                val cloudId = backend.upload(file.name, file)
+                // Mirror the on-disk layout: <date>/<time>.enc
+                val cloudId = backend.upload(RecordingFiles.relativeName(applicationContext, file), file)
                 dao.markUploaded(rec.id, cloudId)
             } catch (e: Exception) {
                 Log.e(TAG, "Upload failed for ${file.name}", e)

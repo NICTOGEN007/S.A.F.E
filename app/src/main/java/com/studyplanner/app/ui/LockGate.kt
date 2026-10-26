@@ -6,12 +6,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -24,11 +21,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.studyplanner.app.crypto.RecoveryCode
 import com.studyplanner.app.crypto.UnlockResult
 import com.studyplanner.app.crypto.VaultState
 
@@ -43,6 +40,7 @@ fun RootScreen(
     permissions: PermissionState,
     onRequestPermissions: () -> Unit,
     onOpenExactAlarmSettings: () -> Unit,
+    onRequestBatteryExemption: () -> Unit,
 ) {
     val state by vm.vaultState.collectAsStateValue()
     var pendingRealPassword by remember { mutableStateOf<CharArray?>(null) }
@@ -71,7 +69,7 @@ fun RootScreen(
 
         state == VaultState.LOCKED -> UnlockScreen(vm)
 
-        else -> AppScreen(vm, permissions, onRequestPermissions, onOpenExactAlarmSettings)
+        else -> AppScreen(vm, permissions, onRequestPermissions, onOpenExactAlarmSettings, onRequestBatteryExemption)
     }
 }
 
@@ -81,6 +79,7 @@ private fun SetupScreen(onCreate: (real: CharArray, decoy: CharArray, lockdown: 
     var confirm by remember { mutableStateOf("") }
     var decoy by remember { mutableStateOf("") }
     var lockdown by remember { mutableStateOf("") }
+    val hide = PasswordVisualTransformation()
 
     val distinct = setOf(real, decoy, lockdown).size == 3
     val valid = real.length >= 4 && real == confirm &&
@@ -88,22 +87,42 @@ private fun SetupScreen(onCreate: (real: CharArray, decoy: CharArray, lockdown: 
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
     ) {
-        Text("Set your passwords", style = MaterialTheme.typography.headlineSmall)
-        Text("Three different passwords, each at least 4 characters:")
+        ScreenTitle("Set your passwords", "Three different passwords, each at least 4 characters.")
 
-        Field("Real password", real, PasswordVisualTransformation()) { real = it }
-        Field("Confirm real password", confirm, PasswordVisualTransformation()) { confirm = it }
-        if (confirm.isNotEmpty() && real != confirm) {
-            Text("Real passwords don't match", color = MaterialTheme.colorScheme.error)
+        GlassCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Real", fontWeight = FontWeight.Bold)
+                GlassField(real, { real = it }, "Real password", Modifier.fillMaxWidth(), visualTransformation = hide)
+                GlassField(confirm, { confirm = it }, "Confirm real password", Modifier.fillMaxWidth(), visualTransformation = hide)
+                if (confirm.isNotEmpty() && real != confirm) {
+                    Text("Real passwords don't match", color = MaterialTheme.colorScheme.error)
+                }
+            }
         }
-
-        Text("Decoy — opens an innocent planner with none of your data.", style = MaterialTheme.typography.bodySmall)
-        Field("Decoy password", decoy, PasswordVisualTransformation()) { decoy = it }
-
-        Text("Lockdown — silently seals the app; only your recovery code reopens it.", style = MaterialTheme.typography.bodySmall)
-        Field("Lockdown password", lockdown, PasswordVisualTransformation()) { lockdown = it }
+        GlassCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Decoy", fontWeight = FontWeight.Bold)
+                Text(
+                    "Opens an innocent planner with none of your data.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                GlassField(decoy, { decoy = it }, "Decoy password", Modifier.fillMaxWidth(), visualTransformation = hide)
+            }
+        }
+        GlassCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Lockdown", fontWeight = FontWeight.Bold)
+                Text(
+                    "Silently seals the app; only your recovery code reopens it.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                GlassField(lockdown, { lockdown = it }, "Lockdown password", Modifier.fillMaxWidth(), visualTransformation = hide)
+            }
+        }
 
         if (real.isNotEmpty() && decoy.isNotEmpty() && lockdown.isNotEmpty() && !distinct) {
             Text("The three passwords must all be different", color = MaterialTheme.colorScheme.error)
@@ -122,14 +141,19 @@ private fun RecoveryCodeScreen(code: String, onContinue: () -> Unit) {
     var acknowledged by remember { mutableStateOf(false) }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
     ) {
-        Text("Your recovery code", style = MaterialTheme.typography.headlineSmall)
-        Text("Write this down and keep it somewhere safe that is NOT your phone. It's the only way to recover your data if you forget your password or get locked out, and it's how you reopen the app after lockdown. It won't be shown again.")
-        Card(Modifier.fillMaxWidth()) {
+        ScreenTitle("Your recovery code")
+        Text(
+            "Write this down and keep it somewhere safe that is NOT your phone. It's the only way to " +
+                "recover your data if you forget your password or get locked out, and it's how you " +
+                "reopen the app after lockdown. It won't be shown again.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        GlassCard(Modifier.fillMaxWidth()) {
             Text(
                 code,
-                modifier = Modifier.padding(20.dp),
+                modifier = Modifier.padding(22.dp),
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
                 style = MaterialTheme.typography.titleMedium,
@@ -154,71 +178,50 @@ private fun UnlockScreen(vm: MainViewModel) {
 
     Column(
         Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
     ) {
-        Text("Study Planner", style = MaterialTheme.typography.headlineSmall)
-        if (!useRecovery) {
-            OutlinedTextField(
-                value = password,
-                onValueChange = { password = it; error = false },
-                label = { Text("Password") },
-                singleLine = true,
-                isError = error,
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (error) Text("Incorrect", color = MaterialTheme.colorScheme.error)
-            Button(
-                onClick = {
-                    val pw = password.toCharArray()
-                    vm.unlock(pw) { result ->
-                        pw.fill('\u0000')
-                        if (result == UnlockResult.FAILED) error = true
-                    }
-                },
-                enabled = password.isNotEmpty(),
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Unlock") }
-            TextButton(onClick = { useRecovery = true }) { Text("Use recovery code") }
-        } else {
-            OutlinedTextField(
-                value = recovery,
-                onValueChange = { recovery = it; error = false },
-                label = { Text("Recovery code") },
-                isError = error,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (error) Text("That code didn't work", color = MaterialTheme.colorScheme.error)
-            Button(
-                onClick = {
-                    val code = com.studyplanner.app.crypto.RecoveryCode.normalize(recovery)
-                    vm.unlockWithRecovery(code) { result ->
-                        code.fill('\u0000')
-                        if (result == UnlockResult.FAILED) error = true
-                    }
-                },
-                enabled = recovery.isNotBlank(),
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Unlock with recovery code") }
-            TextButton(onClick = { useRecovery = false }) { Text("Back to password") }
+        ScreenTitle("Study Planner")
+        GlassCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (!useRecovery) {
+                    GlassField(
+                        password, { password = it; error = false }, "Password",
+                        Modifier.fillMaxWidth(), isError = error,
+                        visualTransformation = PasswordVisualTransformation(),
+                    )
+                    if (error) Text("Incorrect", color = MaterialTheme.colorScheme.error)
+                    Button(
+                        onClick = {
+                            val pw = password.toCharArray()
+                            vm.unlock(pw) { result ->
+                                pw.fill('\u0000')
+                                if (result == UnlockResult.FAILED) error = true
+                            }
+                        },
+                        enabled = password.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Unlock") }
+                    TextButton(onClick = { useRecovery = true }) { Text("Use recovery code") }
+                } else {
+                    GlassField(
+                        recovery, { recovery = it; error = false }, "Recovery code",
+                        Modifier.fillMaxWidth(), isError = error,
+                    )
+                    if (error) Text("That code didn't work", color = MaterialTheme.colorScheme.error)
+                    Button(
+                        onClick = {
+                            val code = RecoveryCode.normalize(recovery)
+                            vm.unlockWithRecovery(code) { result ->
+                                code.fill('\u0000')
+                                if (result == UnlockResult.FAILED) error = true
+                            }
+                        },
+                        enabled = recovery.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Unlock with recovery code") }
+                    TextButton(onClick = { useRecovery = false }) { Text("Back to password") }
+                }
+            }
         }
     }
-}
-
-@Composable
-private fun Field(
-    label: String,
-    value: String,
-    transformation: PasswordVisualTransformation,
-    onChange: (String) -> Unit,
-) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        label = { Text(label) },
-        singleLine = true,
-        visualTransformation = transformation,
-        modifier = Modifier.fillMaxWidth(),
-    )
 }

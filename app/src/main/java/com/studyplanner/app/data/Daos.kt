@@ -16,6 +16,9 @@ interface RecordingDao {
     @Query("SELECT * FROM recordings WHERE id = :id")
     suspend fun get(id: Long): Recording?
 
+    @Query("SELECT * FROM recordings WHERE filePath = :path LIMIT 1")
+    suspend fun findByPath(path: String): Recording?
+
     @Insert
     suspend fun insert(recording: Recording): Long
 

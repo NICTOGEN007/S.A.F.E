@@ -7,8 +7,10 @@ import android.util.Log
 import java.io.File
 
 /**
- * Thin wrapper around [MediaRecorder] that writes mono AAC into an .m4a file.
- * Mono is plenty for speech and roughly halves file size versus stereo.
+ * Thin wrapper around [MediaRecorder] that writes mono AAC in an ADTS stream.
+ * ADTS has no index written at the end, so a clip cut off by a crash or a
+ * killed process is still playable up to that point. Mono is plenty for speech
+ * and roughly halves file size versus stereo.
  */
 class Recorder(private val context: Context) {
 
@@ -20,11 +22,10 @@ class Recorder(private val context: Context) {
 
     val isRecording: Boolean get() = recorder != null
 
-    /** Begins recording into [outputDir]; returns the file, or null on failure. */
-    fun start(outputDir: File, bitrateKbps: Int): File? {
-        if (recorder != null) return currentFile
-        outputDir.mkdirs()
-        val file = File(outputDir, "rec_${System.currentTimeMillis()}.m4a")
+    /** Begins recording into [file]; returns false on failure. */
+    fun start(file: File, bitrateKbps: Int): Boolean {
+        if (recorder != null) return true
+        file.parentFile?.mkdirs()
         val mr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             MediaRecorder(context)
         } else {
@@ -33,7 +34,7 @@ class Recorder(private val context: Context) {
         return try {
             mr.apply {
                 setAudioSource(MediaRecorder.AudioSource.MIC)
-                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                setOutputFormat(MediaRecorder.OutputFormat.AAC_ADTS)
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
                 setAudioChannels(1)
                 setAudioSamplingRate(44_100)
@@ -45,14 +46,14 @@ class Recorder(private val context: Context) {
             recorder = mr
             currentFile = file
             startedAtMillis = System.currentTimeMillis()
-            file
+            true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start recording", e)
             runCatching { mr.release() }
             file.delete()
             recorder = null
             currentFile = null
-            null
+            false
         }
     }
 

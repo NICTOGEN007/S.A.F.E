@@ -1,11 +1,11 @@
 package com.studyplanner.app.recording
 
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -14,133 +14,188 @@ import androidx.lifecycle.lifecycleScope
 import com.studyplanner.app.MainActivity
 import com.studyplanner.app.R
 import com.studyplanner.app.StudyPlannerApp
-import com.studyplanner.app.crypto.FileCrypto
-import com.studyplanner.app.crypto.Vault
 import com.studyplanner.app.data.AppDatabase
-import com.studyplanner.app.data.Recording
 import com.studyplanner.app.data.SettingsStore
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import java.io.File
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/** What the recorder is doing right now, for the UI. */
+data class RecorderStatus(val recording: Boolean = false, val label: String? = null, val since: Long? = null)
 
 /**
  * Persistent foreground service (microphone type) that stays alive while the
- * timetable is armed. Because Android forbids *starting* a microphone foreground
- * service from the background, we keep this one running continuously after the
- * user opens the app, and the alarms below only toggle recording within it.
+ * timetable is armed. Android forbids *starting* a microphone foreground service
+ * from the background, so this one is started from the open app and kept
+ * running; alarms then only ask it to [reconcile].
+ *
+ * Reconciling compares "what should be recording now" (from the timetable)
+ * with "what is recording", and fixes any difference: start a class that's
+ * already in progress, stop one that ended, and cut a new clip at every clock
+ * hour. Because it's idempotent it is safe to run on every trigger — arming,
+ * editing the timetable, alarms, opening the app.
  */
 class TimetableService : LifecycleService() {
 
     private lateinit var recorder: Recorder
     private lateinit var settings: SettingsStore
-    private var activeLabel: String? = null
+    private val lock = Mutex()
+    private var inForeground = false
+
+    /** The clip being captured: which class, which clock hour, manual or scheduled. */
+    private data class Session(val slotId: Long?, val label: String, val hourStart: Long, val manual: Boolean)
+    private var session: Session? = null
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
+        EventLog.add(this, "Service created")
         recorder = Recorder(this)
         settings = SettingsStore(this)
         startInForeground()
+        // Finish any clip a previous crash left as plaintext.
+        lifecycleScope.launch {
+            lock.withLock { ClipFinalizer.recoverOrphans(applicationContext, recorder.currentFile) }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
-        when (intent?.action) {
-            ACTION_START_RECORDING -> beginRecording(intent.getStringExtra(EXTRA_LABEL))
-            ACTION_STOP_RECORDING -> finishRecording()
-            ACTION_TEST -> runTest()
-            ACTION_DISARM -> {
-                finishRecording()
+        val action = intent?.action
+        EventLog.add(this, "Service command: ${action?.substringAfterLast('.') ?: "restarted by system"}")
+        // Starts that came through startForegroundService() must re-assert foreground.
+        if (action == ACTION_ARM || action == ACTION_TEST) startInForeground()
+
+        when (action) {
+            ACTION_DISARM -> lifecycleScope.launch {
+                lock.withLock {
+                    stopClip()
+                    AlarmScheduler.cancel(applicationContext)
+                }
                 stopSelf()
             }
-            // ACTION_ARM (or a sticky restart with null intent) just keeps us alive.
-        }
-        // Re-arm alarms on every delivery so a restart re-establishes the schedule.
-        if (intent?.action != ACTION_DISARM) {
-            lifecycleScope.launch { AlarmScheduler.rescheduleAll(applicationContext) }
+            ACTION_TEST -> lifecycleScope.launch { runTest() }
+            else -> lifecycleScope.launch { reconcile() } // ARM, RECONCILE, sticky restart
         }
         return START_STICKY
     }
 
-    private fun startInForeground() {
-        val notification = buildNotification(getString(R.string.recording_notification_text))
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            try {
-                ServiceCompat.startForeground(
-                    this,
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
-                )
-            } catch (e: Exception) {
-                // Thrown if we were restarted from the background and can no longer
-                // claim the microphone type. The app must be reopened once.
-                Log.e(TAG, "Could not start microphone foreground service", e)
-                stopSelf()
-            }
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
-        }
+    override fun onDestroy() {
+        EventLog.add(this, "Service stopped")
+        if (recorder.isRecording) stopClip()
+        isRunning = false
+        _status.value = RecorderStatus()
+        super.onDestroy()
     }
 
-    private fun beginRecording(label: String?) {
-        if (recorder.isRecording) return
-        activeLabel = label
-        lifecycleScope.launch {
-            val bitrate = settings.bitrateOnce()
-            val file = recorder.start(recordingsDir(), bitrate)
-            if (file != null) {
-                updateNotification(getString(R.string.recording_in_progress))
-            }
-        }
-    }
+    // --- core ---
 
-    private fun finishRecording() {
-        if (!recorder.isRecording) return
-        val startedAt = recorder.startedAtMillis
-        val label = activeLabel ?: "Recording"
-        val file = recorder.stop()
-        updateNotification(getString(R.string.recording_notification_text))
-        activeLabel = null
-        if (file == null) return
-        lifecycleScope.launch(Dispatchers.IO) {
-            val duration = System.currentTimeMillis() - startedAt
-            // Encrypt the raw clip with the master public key (no unlock needed),
-            // then delete the plaintext. Only the .enc file is kept.
-            val encFile = File(recordingsDir(), file.nameWithoutExtension + ".enc")
-            val stored = try {
-                FileCrypto.encrypt(file, encFile, Vault.encryptor())
-                file.delete()
-                encFile
-            } catch (e: Exception) {
-                Log.e(TAG, "Encryption failed, keeping plaintext clip", e)
-                encFile.delete()
-                file
-            }
-            AppDatabase.get(applicationContext).recordingDao().insert(
-                Recording(
-                    title = "$label · ${friendlyDate(startedAt)}",
-                    filePath = stored.absolutePath,
-                    startedAt = startedAt,
-                    durationMs = duration,
-                    sizeBytes = stored.length(),
-                ),
-            )
-            // Push the encrypted clip to the cloud (no-op if no backend configured).
-            com.studyplanner.app.cloud.UploadWorker.enqueue(applicationContext)
+    private suspend fun reconcile() = lock.withLock {
+        val ctx = applicationContext
+        if (!settings.armed.first()) {
+            if (session?.manual == false) stopClip()
+            AlarmScheduler.cancel(ctx)
+            if (session == null) stopSelf()
+            return@withLock
         }
+        val dao = AppDatabase.get(ctx).scheduleDao()
+        val slots = dao.enabledSlots()
+        val skip = dao.skipDates().map { it.epochDay }.toSet()
+        val now = System.currentTimeMillis()
+        val active = RecordingPlan.activeAt(slots, skip, now)
+        val current = session
+
+        when {
+            current?.manual == true -> Unit // a test clip finishes on its own
+            active == null -> if (current != null) stopClip()
+            else -> {
+                val hour = RecordingPlan.hourStart(now)
+                // New class, or a new clock hour: close the clip and start the next.
+                if (current != null && (current.slotId != active.slot.id || current.hourStart != hour)) stopClip()
+                if (session == null) {
+                    startClip(Session(active.slot.id, active.slot.label.ifBlank { "Class" }, hour, manual = false))
+                }
+            }
+        }
+        RecordingPlan.nextWake(slots, skip, now)?.let { AlarmScheduler.scheduleAt(ctx, it) }
+            ?: AlarmScheduler.cancel(ctx)
     }
 
     /** Records a short clip immediately so the user can verify capture on-device. */
-    private fun runTest() {
-        beginRecording("Test")
-        lifecycleScope.launch {
-            delay(10_000)
-            finishRecording()
+    private suspend fun runTest() {
+        lock.withLock {
+            if (session != null) return // already recording something
+            startClip(Session(null, "Test", RecordingPlan.hourStart(System.currentTimeMillis()), manual = true))
+        }
+        delay(10_000)
+        lock.withLock { if (session?.manual == true) stopClip() }
+        reconcile()
+    }
+
+    private suspend fun startClip(next: Session) {
+        if (!inForeground) {
+            Log.w(TAG, "Not in foreground; can't use the microphone")
+            EventLog.add(applicationContext, "Cannot record: service lost microphone rights — open the app once")
+            AlarmReceiver.showResumeNotification(applicationContext, next.label)
+            return
+        }
+        val bitrate = settings.bitrateOnce()
+        val file = RecordingFiles.newCaptureFile(applicationContext, System.currentTimeMillis())
+        if (recorder.start(file, bitrate)) {
+            session = next
+            EventLog.add(applicationContext, "Recording started (class ${next.slotId ?: "test"})")
+            _status.value = RecorderStatus(true, next.label, recorder.startedAtMillis)
+            updateNotification(getString(R.string.recording_in_progress))
+        } else {
+            Log.e(TAG, "Recorder failed to start for ${next.label}")
+            EventLog.add(applicationContext, "Recorder failed to start")
         }
     }
 
-    private fun recordingsDir() = File(filesDir, "recordings")
+    /** Stops the current clip and hands it off to be encrypted and stored. */
+    private fun stopClip() {
+        val current = session ?: return
+        session = null
+        val startedAt = recorder.startedAtMillis
+        val file = recorder.stop()
+        val endedAt = System.currentTimeMillis()
+        _status.value = RecorderStatus()
+        EventLog.add(applicationContext, "Recording stopped (${(endedAt - startedAt) / 1000}s)")
+        updateNotification(getString(R.string.recording_notification_text))
+        if (file != null) {
+            // Runs in the app scope so it completes even if the service stops.
+            StudyPlannerApp.appScope.launch {
+                ClipFinalizer.finalize(applicationContext, file, startedAt, endedAt, current.label)
+            }
+        }
+    }
+
+    // --- foreground / notification ---
+
+    private fun startInForeground() {
+        try {
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                buildNotification(
+                    getString(if (recorder.isRecording) R.string.recording_in_progress else R.string.recording_notification_text),
+                ),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
+            )
+            inForeground = true
+        } catch (e: Exception) {
+            // Thrown if we were restarted from the background and can no longer
+            // claim the microphone type. The app must be reopened once.
+            Log.e(TAG, "Could not start microphone foreground service", e)
+            EventLog.add(this, "Could not start as microphone service: ${e.javaClass.simpleName}")
+            inForeground = false
+        }
+    }
 
     private fun buildNotification(text: String): Notification {
         val openApp = PendingIntent.getActivity(
@@ -158,13 +213,9 @@ class TimetableService : LifecycleService() {
     }
 
     private fun updateNotification(text: String) {
-        val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        if (!inForeground) return
+        val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         mgr.notify(NOTIFICATION_ID, buildNotification(text))
-    }
-
-    private fun friendlyDate(millis: Long): String {
-        val fmt = java.text.SimpleDateFormat("d MMM, h:mm a", java.util.Locale.getDefault())
-        return fmt.format(java.util.Date(millis))
     }
 
     companion object {
@@ -173,16 +224,22 @@ class TimetableService : LifecycleService() {
 
         const val ACTION_ARM = "com.studyplanner.app.ARM"
         const val ACTION_DISARM = "com.studyplanner.app.DISARM"
-        const val ACTION_START_RECORDING = "com.studyplanner.app.START_RECORDING"
-        const val ACTION_STOP_RECORDING = "com.studyplanner.app.STOP_RECORDING"
+        const val ACTION_RECONCILE = "com.studyplanner.app.RECONCILE"
         const val ACTION_TEST = "com.studyplanner.app.TEST"
-        const val EXTRA_LABEL = "label"
 
+        @Volatile var isRunning = false
+            private set
+
+        private val _status = MutableStateFlow(RecorderStatus())
+        val status: StateFlow<RecorderStatus> = _status.asStateFlow()
+
+        /** Starts (or refreshes) the service and reconciles. Call from the foreground. */
         fun arm(context: Context) =
             context.startForegroundService(intent(context, ACTION_ARM))
 
-        fun disarm(context: Context) =
-            context.startService(intent(context, ACTION_DISARM))
+        fun disarm(context: Context) {
+            if (isRunning) context.startService(intent(context, ACTION_DISARM))
+        }
 
         fun test(context: Context) =
             context.startForegroundService(intent(context, ACTION_TEST))

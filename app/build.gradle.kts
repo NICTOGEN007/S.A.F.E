@@ -67,6 +67,7 @@ dependencies {
     implementation(libs.tink.android)
     implementation(libs.datastore.preferences)
     implementation(libs.coroutines.android)
+    implementation(libs.okhttp)
 
     testImplementation(libs.junit)
 }

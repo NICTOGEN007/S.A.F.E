@@ -8,26 +8,30 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.viewmodel.compose.viewModel
+import com.studyplanner.app.ui.GlassTheme
 import com.studyplanner.app.ui.MainViewModel
 import com.studyplanner.app.ui.PermissionState
 import com.studyplanner.app.ui.RootScreen
 
 class MainActivity : ComponentActivity() {
 
+    private val vm: MainViewModel by viewModels()
+
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             refreshPermissions()
+            vm.resumeTimetable()
         }
 
     private var permissions by mutableStateOf(PermissionState(false, false, false))
@@ -37,16 +41,23 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         refreshPermissions()
         setContent {
-            MaterialTheme {
-                val vm: MainViewModel = viewModel()
+            GlassTheme {
                 RootScreen(
                     vm = vm,
                     permissions = permissions,
                     onRequestPermissions = ::requestPermissions,
                     onOpenExactAlarmSettings = ::openExactAlarmSettings,
+                    onRequestBatteryExemption = ::requestBatteryExemption,
                 )
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // Opening the app is the one moment the microphone service may be started,
+        // so use it to pick the timetable back up (e.g. after a reboot or a kill).
+        vm.resumeTimetable()
     }
 
     override fun onResume() {
@@ -68,7 +79,8 @@ class MainActivity : ComponentActivity() {
         } else {
             true
         }
-        permissions = PermissionState(mic = mic, notifications = notif, exactAlarm = exact)
+        val battery = (getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName)
+        permissions = PermissionState(mic = mic, notifications = notif, exactAlarm = exact, batteryUnrestricted = battery)
     }
 
     private fun requestPermissions() {
@@ -85,6 +97,15 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             startActivity(
                 Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")),
+            )
+        }
+    }
+
+    private fun requestBatteryExemption() {
+        // Shows the system's "let this app run in the background?" prompt.
+        runCatching {
+            startActivity(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")),
             )
         }
     }

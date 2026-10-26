@@ -13,6 +13,12 @@ all built and verified. The remaining nice-to-haves are listed in the roadmap.
 
 **Recording**
 - An always-on background service that records audio on your timetable.
+- **Hourly clips, filed by day**: a lecture is cut at every clock hour and
+  stored as `recordings/2026-10-27/090000.enc`, `100000.enc`, … The Recordings
+  tab shows each day as a folder you can open, with a "keep the whole day" star,
+  and playback rolls on from one hour into the next.
+- **Starts a class already in progress**: add or edit a class while it's under
+  way and recording begins immediately, not at the next occurrence.
 - A schedule editor (classes, days, start/end) with **skip dates** for holidays
   and exam days.
 - **Auto-delete after 30 days** unless you star a recording to **Keep**.
@@ -43,7 +49,17 @@ all built and verified. The remaining nice-to-haves are listed in the roadmap.
 **Assistant**
 - A placeholder card for the AI assistant, ready to wire up to your backend.
 
+**Look & feel.** The app uses a glassmorphism style: a deep gradient with soft
+colour glows behind frosted, lightly-bordered translucent panels, a floating
+glass navigation bar, and matching light/dark variants that follow the phone's
+theme.
+
 **Known limitations (honest list)**
+- The glass look was built and compiled but **not yet checked on a real screen**;
+  expect some spacing/contrast tweaks after the first look.
+- Cloud backup was rewritten this round to use OkHttp (Android's built-in HTTP
+  client cannot send the WebDAV commands) and is **untested against a real
+  server** so far.
 - **Fingerprint unlock** and an explicit **PIN-vs-password** toggle aren't built
   yet — the password field already accepts a numeric PIN, it just always shows a
   text keyboard.
@@ -128,10 +144,19 @@ around that rule instead of fighting it:
   `AlarmReceiver`) simply tells that already-running service to begin or stop
   recording. No new mic service is started from the background, so the rule is
   never broken.
-- The service records mono AAC into an `.m4a` file (`Recorder`), then writes a
-  row into the local database (`Recording`).
-- After each alarm fires, the schedule is recomputed for the next week, so it
-  rolls forward on its own.
+- The service records mono AAC (`Recorder`), cutting a new clip at every clock
+  hour. Each finished clip is encrypted and indexed (`ClipFinalizer`).
+- **One idea drives everything: reconcile.** `RecordingPlan` answers "which class
+  should be recording right now?" from the timetable and the clock. The service
+  compares that with what it is actually doing and fixes any difference — start
+  a class that's in progress, stop one that ended, cut the hourly clip. It does
+  this whenever anything might have changed: turning the timetable on, saving a
+  class, an alarm, or opening the app. Because the check is idempotent, a missed
+  alarm or a late edit can never leave a class unrecorded.
+- A single exact alarm is kept armed for the *next moment anything changes* (a
+  class start/end, or the next hour cut), and re-armed each time it fires.
+- A clip interrupted by a crash or kill is saved in a format that stays playable
+  and is finished off (encrypted, filed) the next time the service starts.
 
 **Limits you should know about:**
 
@@ -139,8 +164,15 @@ around that rule instead of fighting it:
   recording is paused until you open the app once. The app posts a reminder
   notification after boot (`BootReceiver`). This is the one unavoidable manual
   step.
-- If Samsung's battery manager kills the app anyway, recording stops until you
-  reopen it. The battery settings in section 3 are what prevent this.
+- If Samsung's battery manager kills the app, recording stops until you reopen
+  it. This is the most likely reason a class goes unrecorded. The Home screen
+  shows a **"Keep recording in the background"** card that opens the system
+  prompt to exempt the app; accept it, and also do the battery settings in
+  section 3. If a class is due and the service isn't running, you get a
+  "Class time" notification — tap it and recording starts straight away.
+- **Settings → Recording log** is a diary of what the timetable did (service
+  started, recording began, alarm fired but the service was not running, why the
+  app last died). If a class doesn't record, the reason is normally there.
 - The green mic dot and the "Timetable active" notification are visible by
   design. We lean into this: the decoy is a *real, working* planner, so a
   notification that says "Timetable active" looks completely normal.
@@ -182,17 +214,26 @@ app/src/main/java/com/studyplanner/app/
 │   ├── AppDatabase.kt      # Per-profile Room databases
 │   └── SettingsStore.kt    # Per-profile DataStore: armed flag, bitrate
 ├── recording/
-│   ├── TimetableService.kt # The always-on foreground service (REAL profile)
-│   ├── Recorder.kt         # MediaRecorder wrapper (mono AAC)
-│   ├── AlarmScheduler.kt   # Sets exact alarms for every slot edge
-│   ├── AlarmReceiver.kt    # Fires at start/end → commands the service
+│   ├── TimetableService.kt # The always-on foreground service; reconciles
+│   ├── RecordingPlan.kt    # Pure logic: what should record now / next wake
+│   ├── RecordingFiles.kt   # <date>/<HHmmss> folder + file layout
+│   ├── ClipFinalizer.kt    # Encrypt + index a finished clip; crash recovery
+│   ├── EventLog.kt         # On-device diary shown in Settings
+│   ├── Recorder.kt         # MediaRecorder wrapper (mono AAC, ADTS)
+│   ├── AlarmScheduler.kt   # Keeps one exact alarm armed for the next change
+│   ├── AlarmReceiver.kt    # Fires → asks the service to reconcile
 │   ├── BootReceiver.kt     # Reminds you to reopen the app after reboot
 │   ├── CleanupWorker.kt    # Daily job: delete recordings older than 30 days
 │   └── TimeUtil.kt         # "Next occurrence" math, honouring skip dates
 └── ui/
     ├── MainViewModel.kt    # State + actions, data flows follow the active profile
+    ├── Glass.kt            # Glassmorphism theme + GlassCard/GlassBar/GlassField
     ├── LockGate.kt         # Setup / recovery-code / unlock gate
-    ├── Screens.kt          # Home / Schedule / Recordings / Vault / Settings
+    ├── Screens.kt          # Navigation, Home, Settings
+    ├── ScheduleScreen.kt   # Classes, skip dates, class editor
+    ├── RecordingsScreen.kt # Date folders of hourly clips
+    ├── VaultScreen.kt      # Encrypted files and images
+    ├── Format.kt           # Time / size / date text helpers
     └── UiExt.kt            # Small Compose helper
 
 tools/unlock.py             # Laptop script to lift a lockdown via the cloud
@@ -277,8 +318,9 @@ WebDAV folder (Nextcloud, a NAS, or your own server) with a URL, username and
 password. Those credentials are stored encrypted with a Keystore key. Recordings
 are uploaded **already encrypted** — the server only ever sees ciphertext — so
 even if the server or account is compromised, the audio stays unreadable.
-Uploads run in the background (`UploadWorker`); the 30-day cleanup also deletes
-the cloud copy. If a local file was cleaned up but still exists in the cloud,
+Uploads run in the background (`UploadWorker`) and mirror the on-disk layout
+(`2026-10-27/090000.enc`, day folders created as needed); the 30-day cleanup
+also deletes the cloud copy and removes day folders left empty. If a local file was cleaned up but still exists in the cloud,
 playback fetches it back automatically.
 
 Google Drive isn't wired yet: it needs a Google OAuth client tied to your app's

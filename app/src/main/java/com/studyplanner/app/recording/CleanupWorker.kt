@@ -6,6 +6,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import androidx.work.WorkerParameters
 import com.studyplanner.app.cloud.CloudBackend
 import com.studyplanner.app.cloud.CloudConfigStore
 import com.studyplanner.app.data.AppDatabase
@@ -14,13 +15,10 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Deletes recordings older than [RETENTION_DAYS] that the user hasn't pinned
- * with the Keep star. Runs about once a day via WorkManager, and once at app
- * start so expired clips clear promptly.
- *
- * (When cloud sync lands, this will also remove the cloud copy. For now it only
- * touches local storage.)
+ * with the Keep star — locally and in the cloud — then tidies up any day
+ * folders that are left empty. Runs about once a day via WorkManager.
  */
-class CleanupWorker(context: Context, params: androidx.work.WorkerParameters) :
+class CleanupWorker(context: Context, params: WorkerParameters) :
     CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
@@ -28,11 +26,18 @@ class CleanupWorker(context: Context, params: androidx.work.WorkerParameters) :
         val dao = AppDatabase.get(applicationContext).recordingDao()
         val backend = CloudBackend.from(CloudConfigStore.load(applicationContext))
         val expired = dao.expired(cutoff)
+        val dayFolders = mutableSetOf<String>()
+
         for (rec in expired) {
-            runCatching { File(rec.filePath).delete() }
+            val file = File(rec.filePath)
+            file.parentFile?.name?.let { dayFolders += it }
+            runCatching { file.delete() }
             rec.cloudId?.let { id -> runCatching { backend?.delete(id) } }
             dao.delete(rec)
+            RecordingFiles.pruneIfEmpty(applicationContext, file.parentFile)
         }
+        for (folder in dayFolders) runCatching { backend?.deleteFolderIfEmpty(folder) }
+
         if (expired.isNotEmpty()) Log.i(TAG, "Deleted ${expired.size} expired recording(s)")
         return Result.success()
     }
