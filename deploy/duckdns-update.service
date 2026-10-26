@@ -1,0 +1,15 @@
+# Updates the DuckDNS address once. The timer below runs it every 5 minutes.
+# Install: sudo cp deploy/duckdns-update.{service,timer} /etc/systemd/system/
+#          sudo systemctl daemon-reload && sudo systemctl enable --now duckdns-update.timer
+# Edit the paths and User if the project isn't in /opt/secure.
+[Unit]
+Description=Update the DuckDNS address
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=secure
+ExecStart=/opt/secure/deploy/duckdns-update.sh
+NoNewPrivileges=true
+PrivateTmp=true

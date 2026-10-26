@@ -10,6 +10,13 @@ you to press Enter and records your command. A VPS transcribes it, asks
 Claude, and sends back a spoken reply. Setup, deployment and the protocol are in
 [docs/remote-assistant.md](docs/remote-assistant.md).
 
+## Phone app (Android)
+
+The Android app in [`android/`](android) talks to this same server from your
+phone: speak or type, answers come back spoken or as text. The server runs on
+your own PC with a GPU, and the phone reaches it over HTTPS through a DuckDNS
+name. Setup, pairing and the security notes are in [docs/mobile.md](docs/mobile.md).
+
 Every component (AI model, speech-to-text, text-to-speech, trigger, speaker)
 is swappable from [`secure.config`](secure.config). The AI model runs locally
 through Ollama by default ([docs/local-llm.md](docs/local-llm.md)), and Claude
