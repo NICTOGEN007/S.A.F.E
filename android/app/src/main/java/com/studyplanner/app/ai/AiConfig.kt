@@ -12,8 +12,8 @@ import java.io.File
 data class AiConfig(
     val address: String = "",
     val token: String = "",
-    /** Play the spoken part of answers. Off keeps the text and drops the sound. */
-    val speakReplies: Boolean = true,
+    /** Whether typed questions are answered aloud. Spoken questions always are. */
+    val speakReplies: Boolean = false,
 ) {
     val isSet: Boolean get() = address.isNotBlank() && token.isNotBlank()
 
@@ -23,7 +23,7 @@ data class AiConfig(
     companion object {
         fun fromJson(s: String): AiConfig {
             val o = JSONObject(s)
-            return AiConfig(o.optString("address"), o.optString("token"), o.optBoolean("speakReplies", true))
+            return AiConfig(o.optString("address"), o.optString("token"), o.optBoolean("speakReplies", false))
         }
     }
 }

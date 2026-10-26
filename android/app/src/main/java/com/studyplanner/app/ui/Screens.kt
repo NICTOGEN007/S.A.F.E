@@ -101,7 +101,8 @@ fun AppScreen(
     // The keyboard needs the room while typing a question, so the bar steps aside.
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0 && tab == Tab.Ask
 
-    Scaffold(
+    // The Ask tab takes the desktop app's dark orb look, bottom bar included.
+    OrbTheme(on = tab == Tab.Ask) { Scaffold(
         containerColor = Color.Transparent,
         bottomBar = {
             if (!typing) GlassBar(Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
@@ -146,7 +147,7 @@ fun AppScreen(
             Tab.Vault -> VaultScreen(vm, content)
             Tab.Settings -> SettingsScreen(vm, content)
         }
-    }
+    } }
 }
 
 /** App title for the top of a screen: owl badge plus the stamped wordmark. */

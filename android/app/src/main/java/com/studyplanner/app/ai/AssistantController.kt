@@ -71,6 +71,8 @@ class AssistantController(private val app: Application, private val scope: Corou
             scope.launch { client.messages.collect(::onMessage) },
             scope.launch { client.link.collect(::onLink) },
             scope.launch { player.speaking.collect(::onSpeaking) },
+            // While it talks, the orb moves with its voice; while listening, with yours (set by the microphone).
+            scope.launch { player.level.collect { l -> _ui.update { if (it.phase == Phase.Speaking) it.copy(level = l) else it } } },
         )
         connect()
     }
@@ -111,7 +113,6 @@ class AssistantController(private val app: Application, private val scope: Corou
         val config = _ui.value.config.copy(speakReplies = on)
         if (config.isSet) AiConfigStore.save(app, config)
         _ui.update { it.copy(config = config) }
-        if (!on) player.stop()
     }
 
     fun forgetServer() {
@@ -183,8 +184,8 @@ class AssistantController(private val app: Application, private val scope: Corou
         interrupt()
         scope.launch { save(fromUser = true, question) }
         beginWaiting()
-        // Typing asks for a text answer: no sound from a phone in a quiet room.
-        if (!client.sendText(question, speak = false)) dropActivity("Not connected.")
+        // Typed questions are answered aloud only when Voice is on; spoken ones always are.
+        if (!client.sendText(question, speak = _ui.value.config.speakReplies)) dropActivity("Not connected.")
     }
 
     /** Starts listening, or ends it if already listening. [micAllowed] is whether the permission is held. */
@@ -305,7 +306,8 @@ class AssistantController(private val app: Application, private val scope: Corou
     }
 
     private fun play(wav: ByteArray?) {
-        if (wav != null && _ui.value.config.speakReplies) player.enqueue(wav)
+        // The server only sends sound when it was asked to speak, so whatever arrives is meant to be heard.
+        if (wav != null) player.enqueue(wav)
     }
 
     private fun finishAnswer(text: String, wav: ByteArray?) {
@@ -319,7 +321,7 @@ class AssistantController(private val app: Application, private val scope: Corou
         _ui.update {
             when {
                 speaking && it.phase != Phase.Listening -> it.copy(phase = Phase.Speaking)
-                !speaking && it.phase == Phase.Speaking -> it.copy(phase = if (awaiting) Phase.Thinking else Phase.Idle)
+                !speaking && it.phase == Phase.Speaking -> it.copy(phase = if (awaiting) Phase.Thinking else Phase.Idle, level = 0f)
                 else -> it
             }
         }

@@ -38,6 +38,32 @@ object Wav {
         return null
     }
 
+    /**
+     * How loud each slice of [windowFrames] frames is, 0..1, so the orb can follow the voice as it is played.
+     * Ordinary speech sits well below full scale, so the raw loudness is scaled up to fill the range.
+     */
+    fun envelope(b: ByteArray, info: WavInfo, windowFrames: Int): FloatArray {
+        val frameBytes = 2 * info.channels
+        val frames = info.dataLength / frameBytes
+        val window = maxOf(1, windowFrames)
+        val out = FloatArray((frames + window - 1) / window)
+        for (w in out.indices) {
+            val from = w * window
+            val to = minOf(frames, from + window)
+            var sum = 0.0
+            for (f in from until to) {
+                val at = info.dataOffset + f * frameBytes
+                val s = (b[at].toInt() and 0xFF) or (b[at + 1].toInt() shl 8) // the high byte carries the sign
+                sum += s.toDouble() * s
+            }
+            val rms = Math.sqrt(sum / (to - from)) / 32768.0
+            out[w] = (rms * SPEECH_GAIN).coerceIn(0.0, 1.0).toFloat()
+        }
+        return out
+    }
+
+    private const val SPEECH_GAIN = 3.5
+
     private fun tag(b: ByteArray, at: Int) = String(b, at, 4, Charsets.ISO_8859_1)
     private fun le16(b: ByteArray, at: Int) = (b[at].toInt() and 0xFF) or ((b[at + 1].toInt() and 0xFF) shl 8)
     private fun le32(b: ByteArray, at: Int) = le16(b, at) or (le16(b, at + 2) shl 16)

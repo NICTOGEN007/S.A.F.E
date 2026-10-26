@@ -1,11 +1,8 @@
 package com.studyplanner.app.ui
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,35 +11,44 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,23 +57,95 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import com.studyplanner.app.ai.AssistantClient
 import com.studyplanner.app.ai.Link
 import com.studyplanner.app.ai.Phase
 import com.studyplanner.app.data.ChatMessage
 import kotlinx.coroutines.delay
 
+// The desktop app's palette (ui/qml/Main.qml), so the Ask tab looks the same on the phone.
+private val Night = Color(0xFF07080C)
+private val Ink = Color(0xFFC9D1E6)
+private val Dim = Color(0xFF6D7791)
+private val Panel = Color(0xFF11141D)
+private val Raised = Color(0xFF151A26)
+private val Edge = Color(0xFF232A3A)
+private val Cyan = Color(0xFF12B8E8)
+private val Violet = Color(0xFF8A45F0)
+private val Amber = Color(0xFFFF9D3D)
+private val Green = Color(0xFF3DDC97)
+private val Red = Color(0xFFE5484D)
+
+private val OrbScheme = darkColorScheme(
+    primary = Cyan,
+    onPrimary = Night,
+    secondary = Amber,
+    background = Night,
+    onBackground = Ink,
+    surface = Panel,
+    onSurface = Ink,
+    surfaceVariant = Raised,
+    onSurfaceVariant = Dim,
+    outline = Edge,
+    outlineVariant = Edge,
+    error = Red,
+)
+
 /**
- * Talk to the assistant that runs on your own PC. Speak (the answer is spoken back) or type (the answer
- * is text). Everything goes to the server you set up, over an encrypted connection, and nowhere else.
+ * The dark, orb-lit look of the desktop app, for the Ask tab only. Covers the whole screen (the bottom bar
+ * too) while [on], and turns the system bar icons light so they stay readable over it.
+ */
+@Composable
+fun OrbTheme(on: Boolean, content: @Composable () -> Unit) {
+    val scheme = if (on) OrbScheme else MaterialTheme.colorScheme
+    MaterialTheme(colorScheme = scheme, typography = MaterialTheme.typography, shapes = MaterialTheme.shapes) {
+        CompositionLocalProvider(LocalContentColor provides scheme.onBackground) {
+            Box(Modifier.fillMaxSize().then(if (on) Modifier.background(Night) else Modifier)) { content() }
+        }
+    }
+    val window = LocalContext.current.findActivity()?.window
+    DisposableEffect(on, window) {
+        if (on && window != null) {
+            val controls = WindowCompat.getInsetsController(window, window.decorView)
+            val statusWasLight = controls.isAppearanceLightStatusBars
+            val navWasLight = controls.isAppearanceLightNavigationBars
+            controls.isAppearanceLightStatusBars = false
+            controls.isAppearanceLightNavigationBars = false
+            onDispose {
+                controls.isAppearanceLightStatusBars = statusWasLight
+                controls.isAppearanceLightNavigationBars = navWasLight
+            }
+        } else {
+            onDispose { }
+        }
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+/**
+ * Talk to the assistant that runs on your own PC: the orb, a Talk button, the conversation and a box to type
+ * in, as in the desktop app. Speak (the answer is spoken back) or type (spoken only when Voice is on).
+ * Everything goes to the server you set up, over an encrypted connection, and nowhere else.
  */
 @Composable
 fun AskScreen(vm: MainViewModel, micAllowed: Boolean, onRequestMic: () -> Unit, modifier: Modifier) {
@@ -89,81 +167,135 @@ fun AskScreen(vm: MainViewModel, micAllowed: Boolean, onRequestMic: () -> Unit, 
         }
     }
 
-    Column(modifier.imePadding().padding(horizontal = 20.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { ScreenTitle("Ask", assistantStatus(ui.link, ui.config.isSet)) }
+    val failed = ui.link as? Link.Failed
+    val mode = when {
+        failed != null && ui.config.isSet -> OrbMode.Error
+        ui.phase == Phase.Listening -> OrbMode.Listening
+        ui.phase == Phase.Thinking -> OrbMode.Thinking
+        ui.phase == Phase.Speaking -> OrbMode.Speaking
+        else -> OrbMode.Idle
+    }
+
+    Column(
+        modifier.imePadding().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("S.A.F.E", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
+            Box(Modifier.weight(1f))
+            Box(
+                Modifier.padding(end = 6.dp).size(10.dp).background(
+                    when (ui.link) {
+                        Link.Connected -> Green
+                        Link.Connecting -> Amber
+                        else -> Red
+                    },
+                    CircleShape,
+                ),
+            )
             if (messages.isNotEmpty()) {
-                IconButton(onClick = { vm.assistant.clearChat() }) { Icon(Icons.Default.DeleteSweep, contentDescription = "Clear conversation") }
+                IconButton(onClick = { vm.assistant.clearChat() }) { Icon(Icons.Default.DeleteSweep, contentDescription = "Clear conversation", tint = Ink) }
             }
-            IconButton(onClick = { showServer = true }) { Icon(Icons.Default.Settings, contentDescription = "Server settings") }
+            IconButton(onClick = { showServer = true }) { Icon(Icons.Default.Settings, contentDescription = "Server settings", tint = Ink) }
         }
 
-        val failed = ui.link as? Link.Failed
         if (failed != null && ui.config.isSet) {
-            GlassCard(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-                Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(failed.reason, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                    IconButton(onClick = { vm.assistant.retry() }) { Icon(Icons.Default.Refresh, contentDescription = "Try again") }
-                }
+            Banner(failed.reason, isError = true) {
+                IconButton(onClick = { vm.assistant.retry() }) { Icon(Icons.Default.Refresh, contentDescription = "Try again", tint = Ink) }
+            }
+        } else if (ui.notice != null) {
+            Banner(ui.notice!!, isError = false) {
+                IconButton(onClick = { vm.assistant.clearNotice() }) { Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = Ink) }
             }
         }
 
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        // The orb is drawn square and centred. Its glow, ripples and sparks reach well past the sphere, so the
+        // square may be larger than the room left; everything near its edge has faded to nothing.
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            val side = maxOf(maxHeight, minOf(maxWidth, maxHeight * 1.7f))
+            Orb(mode, ui.level, Modifier.requiredSize(side))
+        }
+
+        TalkButton(
+            label = when (ui.phase) {
+                Phase.Idle -> "Talk"
+                Phase.Listening -> "Send"
+                Phase.Thinking -> "Cancel"
+                Phase.Speaking -> "Interrupt"
+            },
+            color = when (ui.phase) {
+                Phase.Thinking -> Violet
+                Phase.Speaking -> Amber
+                else -> Cyan
+            },
+            enabled = ui.config.isSet,
+        ) {
+            focus.clearFocus() // put the keyboard away while talking
+            when (ui.phase) {
+                Phase.Idle, Phase.Listening -> if (micAllowed) vm.assistant.toggleMic(true) else onRequestMic()
+                Phase.Thinking, Phase.Speaking -> vm.assistant.interrupt()
+            }
+        }
+
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .weight(0.8f) // shares the room with the orb, so the keyboard squeezes both rather than push the input off
+                .clip(RoundedCornerShape(12.dp))
+                .background(Panel),
+        ) {
             when {
-                !ui.config.isSet -> SetupPrompt { showServer = true }
-                messages.isEmpty() && ui.streaming.isEmpty() ->
+                !ui.config.isSet -> Column(
+                    Modifier.align(Alignment.Center).padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     Text(
-                        "Ask me anything. Type below, or tap the microphone and talk.",
-                        Modifier.align(Alignment.Center).padding(32.dp),
-                        textAlign = TextAlign.Center,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        "Link this phone to the assistant running on your own computer.",
+                        color = Dim, fontSize = 14.sp, textAlign = TextAlign.Center,
                     )
+                    Button(onClick = { showServer = true }) { Text("Set up server") }
+                }
+                messages.isEmpty() && ui.streaming.isEmpty() -> Text(
+                    "Tap Talk and say something, or type below.",
+                    Modifier.align(Alignment.Center).padding(16.dp),
+                    color = Dim, fontSize = 14.sp, textAlign = TextAlign.Center,
+                )
                 else -> LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(messages, key = { it.id }) { Bubble(it) }
-                    if (ui.streaming.isNotEmpty()) item(key = "streaming") { Bubble(ChatMessage(fromUser = false, text = ui.streaming + " ▍", createdAt = 0)) }
-                    item(key = "end") { Spacer(Modifier.height(4.dp)) }
+                    items(messages, key = { it.id }) { Bubble(it.fromUser, it.text) }
+                    if (ui.streaming.isNotEmpty()) item(key = "streaming") { Bubble(false, ui.streaming + " …") }
                 }
             }
         }
 
-        PhaseLine(ui.phase, ui.level, ui.notice) { vm.assistant.clearNotice() }
-
         Row(
-            Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            Modifier.fillMaxWidth().padding(bottom = 10.dp),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            GlassField(
-                value = draft,
-                onValueChange = { draft = it },
-                label = "Type a message",
-                modifier = Modifier.weight(1f),
-                singleLine = false,
-                maxLines = 4,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { if (draft.isNotBlank()) { vm.assistant.sendText(draft); draft = "" } }),
-            )
-            val busy = ui.phase == Phase.Thinking || ui.phase == Phase.Speaking
-            when {
-                draft.isNotBlank() -> RoundButton(Icons.AutoMirrored.Filled.Send, "Send", enabled = ui.config.isSet) {
+            val send = {
+                if (draft.isNotBlank() && ui.config.isSet) {
                     vm.assistant.sendText(draft)
                     draft = ""
                 }
-                busy -> RoundButton(Icons.Default.Stop, "Stop", hot = true) { vm.assistant.interrupt() }
-                else -> RoundButton(
-                    Icons.Default.Mic,
-                    if (ui.phase == Phase.Listening) "Done talking" else "Talk",
-                    enabled = ui.config.isSet,
-                    hot = ui.phase == Phase.Listening,
-                    level = ui.level,
-                ) {
-                    focus.clearFocus() // put the keyboard away while talking
-                    if (micAllowed) vm.assistant.toggleMic(true) else onRequestMic()
-                }
+            }
+            TypeBox(draft, { draft = it }, onSend = send, modifier = Modifier.weight(1f))
+            SquareButton(Raised, enabled = draft.isNotBlank() && ui.config.isSet, onClick = send) {
+                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = if (draft.isNotBlank()) Ink else Dim)
+            }
+            val voice = ui.config.speakReplies
+            SquareButton(if (voice) Amber else Raised, onClick = { vm.assistant.setSpeakReplies(!voice) }) {
+                Icon(
+                    if (voice) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+                    contentDescription = if (voice) "Voice on: typed questions are answered aloud" else "Voice off: typed questions get a text answer",
+                    tint = if (voice) Night else Ink,
+                )
             }
         }
     }
@@ -181,103 +313,91 @@ internal fun assistantStatus(link: Link, configured: Boolean): String = when {
 }
 
 @Composable
-private fun SetupPrompt(onSetup: () -> Unit) {
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        GlassCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Connect your assistant", style = MaterialTheme.typography.titleLarge)
-                Text(
-                    "The assistant runs on your own computer, so your questions never go through anyone else's service. " +
-                        "Enter its address and token to link this phone to it.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Button(onClick = onSetup, Modifier.fillMaxWidth()) { Text("Set up server") }
-            }
-        }
+private fun Banner(text: String, isError: Boolean, action: @Composable () -> Unit) {
+    val shape = RoundedCornerShape(10.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (isError) Color(0xFF3A1A1F) else Color(0xFF1B2433))
+            .border(BorderStroke(1.dp, if (isError) Color(0xFF7A2F38) else Color(0xFF2C3A52)), shape)
+            .padding(start = 12.dp, top = 2.dp, bottom = 2.dp, end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, Modifier.weight(1f), color = Ink, fontSize = 14.sp)
+        action()
     }
 }
 
 @Composable
-private fun Bubble(message: ChatMessage) {
-    val scheme = MaterialTheme.colorScheme
-    val mine = message.fromUser
-    val shape = RoundedCornerShape(16.dp)
-    Box(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
-        Box(
+private fun TalkButton(label: String, color: Color, enabled: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(26.dp)
+    Box(
+        Modifier
+            .size(width = 200.dp, height = 52.dp)
+            .clip(shape)
+            .background(if (enabled) color else Color(0xFF4A5164))
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = Night, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun Bubble(mine: Boolean, text: String) {
+    val maxWidth = (LocalConfiguration.current.screenWidthDp * 0.74f).dp
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+        Text(
+            text,
             Modifier
-                .widthIn(max = 300.dp)
-                .inkShadow(shape, 3.dp, inkShadowColor())
-                .clip(shape)
-                .background(if (mine) scheme.onBackground else scheme.surface)
-                .border(BorderStroke(2.dp, inkLine()), shape)
+                .widthIn(max = maxWidth)
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (mine) Color(0xFF10303C) else Color(0xFF38210F))
                 .padding(horizontal = 14.dp, vertical = 10.dp),
-        ) {
-            Text(message.text, color = if (mine) scheme.background else scheme.onSurface, style = MaterialTheme.typography.bodyLarge)
-        }
-    }
-}
-
-/** One line above the box: what the assistant is doing now, or a note about what just went wrong. */
-@Composable
-private fun PhaseLine(phase: Phase, level: Float, notice: String?, onDismissNotice: () -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    val pulse by rememberInfiniteTransition(label = "phase").animateFloat(
-        0.35f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "pulse",
-    )
-    val text = when (phase) {
-        Phase.Listening -> "Listening… tap the mic when you're done"
-        Phase.Thinking -> "Thinking…"
-        Phase.Speaking -> "Speaking… tap stop to interrupt"
-        Phase.Idle -> null
-    }
-    when {
-        text != null -> Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(
-                Modifier.size(10.dp).graphicsLayer { alpha = if (phase == Phase.Listening) 0.45f + 0.55f * level else pulse }
-                    .background(scheme.primary, CircleShape),
-            )
-            Text(text, style = MaterialTheme.typography.labelLarge, color = scheme.primary)
-        }
-        notice != null -> Text(
-            notice,
-            Modifier.fillMaxWidth().clickable(onClick = onDismissNotice).padding(vertical = 4.dp),
-            style = MaterialTheme.typography.labelLarge,
-            color = scheme.primary,
+            color = if (mine) Color(0xFFD6F5FF) else Color(0xFFFFE8CC),
+            fontSize = 15.sp,
         )
     }
 }
 
-/** The round mic / send / stop button. While listening it turns vermilion and swells with your voice. */
 @Composable
-private fun RoundButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    description: String,
-    enabled: Boolean = true,
-    hot: Boolean = false,
-    level: Float = 0f,
-    onClick: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val swell by animateFloatAsState(1f + 0.18f * level, tween(80), label = "swell")
-    val fill = when {
-        !enabled -> scheme.onBackground.copy(alpha = 0.18f)
-        hot -> scheme.primary
-        else -> scheme.onBackground
-    }
+private fun TypeBox(value: String, onChange: (String) -> Unit, onSend: () -> Unit, modifier: Modifier) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(10.dp)
+    BasicTextField(
+        value = value,
+        onValueChange = onChange,
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .clip(shape)
+            .background(Panel)
+            .border(BorderStroke(1.dp, if (focused) Cyan else Edge), shape),
+        textStyle = TextStyle(color = Ink, fontSize = 15.sp),
+        cursorBrush = SolidColor(Cyan),
+        maxLines = 4,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+        keyboardActions = KeyboardActions(onSend = { onSend() }),
+        decorationBox = { inner ->
+            Box(Modifier.padding(horizontal = 12.dp, vertical = 13.dp)) {
+                if (value.isEmpty()) Text("Type a question", color = Dim, fontSize = 15.sp)
+                inner()
+            }
+        },
+    )
+}
+
+@Composable
+private fun SquareButton(fill: Color, enabled: Boolean = true, onClick: () -> Unit, content: @Composable () -> Unit) {
     Box(
         Modifier
-            .size(56.dp)
-            .scale(swell)
-            .inkShadow(CircleShape, 3.dp, inkShadowColor())
-            .clip(CircleShape)
+            .size(48.dp)
+            .clip(RoundedCornerShape(10.dp))
             .background(fill)
-            .border(BorderStroke(2.dp, if (enabled) scheme.outline else scheme.outlineVariant), CircleShape)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, contentDescription = description, tint = if (hot) scheme.onPrimary else scheme.background)
-    }
+    ) { content() }
 }
 
 @Composable
@@ -285,7 +405,6 @@ private fun ServerDialog(vm: MainViewModel, onDismiss: () -> Unit) {
     val ui by vm.assistant.ui.collectAsStateValue()
     var address by remember { mutableStateOf(ui.config.address) }
     var token by remember { mutableStateOf(ui.config.token) }
-    var speak by remember { mutableStateOf(ui.config.speakReplies) }
     var error by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
@@ -298,6 +417,9 @@ private fun ServerDialog(vm: MainViewModel, onDismiss: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (ui.config.isSet) {
+                    Text(assistantStatus(ui.link, true), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                }
                 GlassField(
                     address, { address = it; error = null }, "Server address",
                     Modifier.fillMaxWidth(),
@@ -309,16 +431,12 @@ private fun ServerDialog(vm: MainViewModel, onDismiss: () -> Unit) {
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Speak answers aloud", Modifier.weight(1f))
-                    Switch(checked = speak, onCheckedChange = { speak = it })
-                }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }
         },
         confirmButton = {
             Button(onClick = {
-                error = vm.assistant.saveServer(address, token, speak)
+                error = vm.assistant.saveServer(address, token, ui.config.speakReplies)
                 if (error == null) onDismiss()
             }) { Text("Save") }
         },

@@ -27,15 +27,27 @@ class SpeechPlayer(private val scope: CoroutineScope) {
     /** True from the first queued sentence until the last one has finished playing. */
     val speaking: StateFlow<Boolean> = _speaking.asStateFlow()
 
+    private val _level = MutableStateFlow(0f)
+
+    /** How loud the sound being heard right now is, 0..1, for the orb to move with. */
+    val level: StateFlow<Float> = _level.asStateFlow()
+
     private var queue = Channel<ByteArray>(Channel.UNLIMITED)
     private var pending = AtomicInteger(0)
     private var worker: Job? = null
+    private var meter: Job? = null
+
+    // Loudness of everything written to the current track, one value per slice, read back at the play head.
+    private val envelope = ArrayList<Float>()
+    @Volatile private var meterTrack: AudioTrack? = null
+    @Volatile private var sliceFrames = 1
 
     fun enqueue(wav: ByteArray) {
         if (worker == null) {
             val q = queue
             val count = pending
             worker = scope.launch(Dispatchers.IO) { play(q, count) }
+            meter = scope.launch(Dispatchers.Default) { follow() }
         }
         pending.incrementAndGet()
         _speaking.value = true
@@ -45,6 +57,10 @@ class SpeechPlayer(private val scope: CoroutineScope) {
     fun stop() {
         worker?.cancel()
         worker = null
+        meter?.cancel()
+        meter = null
+        meterTrack = null
+        _level.value = 0f
         queue.close()
         queue = Channel(Channel.UNLIMITED)
         pending = AtomicInteger(0)
@@ -67,6 +83,7 @@ class SpeechPlayer(private val scope: CoroutineScope) {
                 }
                 if (track != null && (rate != info.sampleRate || channels != info.channels)) {
                     drain(track, framesWritten, pending, info.sampleRate)
+                    meterTrack = null
                     track.release()
                     track = null
                 }
@@ -75,8 +92,13 @@ class SpeechPlayer(private val scope: CoroutineScope) {
                     rate = info.sampleRate
                     channels = info.channels
                     framesWritten = 0
+                    synchronized(envelope) { envelope.clear() }
+                    sliceFrames = rate / SLICES_PER_SECOND
                     track.play()
+                    meterTrack = track
                 }
+                val slices = Wav.envelope(wav, info, sliceFrames)
+                synchronized(envelope) { slices.forEach(envelope::add) }
                 var offset = info.dataOffset
                 val end = info.dataOffset + info.dataLength
                 while (offset < end) {
@@ -91,6 +113,7 @@ class SpeechPlayer(private val scope: CoroutineScope) {
                     // Nothing else waiting: let this sentence finish, but start the next one the moment it arrives.
                     drain(track, framesWritten, pending, rate)
                     if (pending.get() == 0) {
+                        meterTrack = null
                         track.release()
                         track = null
                         idle(input)
@@ -99,7 +122,21 @@ class SpeechPlayer(private val scope: CoroutineScope) {
             }
         } finally {
             // Cut off (stop) or finished: free the speaker either way.
+            meterTrack = null
             track?.let { runCatching { it.pause(); it.flush() }; it.release() }
+        }
+    }
+
+    /** Publishes the loudness at the play head, so the orb moves with what is being heard, not what was queued. */
+    private suspend fun follow() {
+        while (true) {
+            delay(METER_MS)
+            val track = meterTrack
+            val level = if (track == null) 0f else runCatching {
+                val frame = (track.playbackHeadPosition.toLong() and 0xFFFFFFFFL) / sliceFrames
+                synchronized(envelope) { envelope.getOrNull(frame.toInt()) } ?: 0f
+            }.getOrDefault(0f)
+            _level.value = level
         }
     }
 
@@ -141,5 +178,7 @@ class SpeechPlayer(private val scope: CoroutineScope) {
 
     private companion object {
         const val CHUNK = 8192
+        const val SLICES_PER_SECOND = 50
+        const val METER_MS = 30L
     }
 }

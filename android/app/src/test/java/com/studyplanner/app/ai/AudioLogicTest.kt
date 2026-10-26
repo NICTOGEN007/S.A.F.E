@@ -85,4 +85,25 @@ class AudioLogicTest {
         val verdict = run(e, List(200) { 700 })
         assertEquals(Endpointer.Verdict.NothingSaid, verdict)
     }
+
+    @Test fun `loudness follows the sound slice by slice`() {
+        // 100 frames of silence then 100 of a loud constant tone.
+        val quiet = ByteArray(200)
+        val loud = ByteArray(200) { if (it % 2 == 0) 0x00 else 0x20 } // 0x2000 = 8192
+        val file = wav(0).copyOfRange(0, 44) + quiet + loud
+        val info = WavInfo(22050, 1, 44, 400)
+        val env = Wav.envelope(file, info, 100)
+        assertEquals(2, env.size)
+        assertEquals(0f, env[0], 0.001f)
+        assertEquals(0.875f, env[1], 0.01f) // 8192/32768 = 0.25, times the speech gain of 3.5
+    }
+
+    @Test fun `loudness handles negative samples and a short last slice`() {
+        val data = ByteArray(6) { if (it % 2 == 0) 0x00 else 0xE0.toByte() } // 0xE000 = -8192
+        val info = WavInfo(22050, 1, 0, 6)
+        val env = Wav.envelope(data, info, 2)
+        assertEquals(2, env.size)
+        assertEquals(0.875f, env[0], 0.01f)
+        assertEquals(0.875f, env[1], 0.01f)
+    }
 }
