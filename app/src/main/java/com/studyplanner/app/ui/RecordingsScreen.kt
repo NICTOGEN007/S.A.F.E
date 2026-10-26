@@ -50,6 +50,7 @@ private fun dayOf(r: Recording): LocalDate =
 fun RecordingsScreen(vm: MainViewModel, modifier: Modifier) {
     val recordings by vm.recordings.collectAsStateValue()
     val playingId by vm.nowPlayingId.collectAsStateValue()
+    val status by vm.recorderStatus.collectAsStateValue()
 
     val days = remember(recordings) {
         recordings
@@ -77,7 +78,8 @@ fun RecordingsScreen(vm: MainViewModel, modifier: Modifier) {
                 "Filed by day. Deleted after 30 days — star one to keep it for good.",
             )
         }
-        if (recordings.isEmpty()) {
+        if (status.recording) item(key = "live") { LiveClipCard(status.label, status.since) }
+        if (recordings.isEmpty() && !status.recording) {
             item { Text("No recordings yet.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         days.forEach { (day, clips) ->
@@ -202,6 +204,29 @@ private fun ClipRow(
             }
             IconButton(onClick = onDelete) {
                 Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+/** The clip being captured right now. It joins its day folder once the hour ends. */
+@Composable
+private fun LiveClipCard(label: String?, since: Long?) {
+    GlassCard(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            PulsingDot()
+            Column {
+                Text("Recording now", fontWeight = FontWeight.Bold)
+                Text(
+                    "${label ?: "Class"} · since ${since?.let { clockText(it) } ?: "—"}. " +
+                        "It's saved to today's folder at the end of the hour.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

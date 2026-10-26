@@ -59,6 +59,10 @@ object EventLog {
                 android.app.ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "restarted: permission changed"
                 android.app.ApplicationExitInfo.REASON_FREEZER -> "frozen by the system"
                 android.app.ApplicationExitInfo.REASON_OTHER -> "killed by the system / battery manager"
+                android.app.ApplicationExitInfo.REASON_PACKAGE_UPDATED -> "restarted: app was updated"
+                android.app.ApplicationExitInfo.REASON_USER_STOPPED -> "force-stopped"
+                android.app.ApplicationExitInfo.REASON_ANR -> "not responding"
+                android.app.ApplicationExitInfo.REASON_SIGNALED -> "killed by a signal"
                 else -> "ended (code ${last.reason})"
             }
             add(context, "Previous run $reason at ${stamp.format(Date(last.timestamp))}")

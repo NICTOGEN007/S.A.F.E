@@ -270,7 +270,7 @@ private fun HomeScreen(
 }
 
 @Composable
-private fun PulsingDot() {
+internal fun PulsingDot() {
     val transition = rememberInfiniteTransition(label = "pulse")
     val a by transition.animateFloat(
         initialValue = 0.35f,
