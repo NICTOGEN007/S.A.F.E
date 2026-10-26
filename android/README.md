@@ -44,7 +44,12 @@ all built and verified. The remaining nice-to-haves are listed in the roadmap.
   cleaned up.
 
 **Assistant**
-- A placeholder card for the AI assistant, ready to wire up to your backend.
+- An **Ask** tab (real profile only) that talks to the assistant server running on
+  your own PC: tap the mic and talk (it stops when you pause) or type. Spoken
+  questions get spoken answers, typed ones get text, and the round button
+  interrupts. The chat is kept in the real profile's database. Encrypted `wss://`
+  only, the token is stored encrypted, and the connection closes when the app
+  locks. Setup is in [`docs/mobile.md`](../docs/mobile.md) at the repo root.
 
 **Look & feel.** The app uses a glassmorphism style: a deep gradient with soft
 colour glows behind frosted, lightly-bordered translucent panels, a floating

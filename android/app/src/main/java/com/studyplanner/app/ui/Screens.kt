@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.QuestionAnswer
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.Icon
@@ -54,6 +56,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.studyplanner.app.cloud.CloudConfig
 import com.studyplanner.app.cloud.CloudType
@@ -68,11 +71,13 @@ data class PermissionState(
     val batteryUnrestricted: Boolean = true,
 )
 
+// Seven tabs: only the selected one shows its name, so they all fit.
 private enum class Tab(val label: String, val icon: ImageVector) {
     Home("Home", Icons.Default.Home),
     Schedule("Schedule", Icons.Default.CalendarMonth),
     Todo("To-do", Icons.Default.Checklist),
-    Recordings("Audio", Icons.Default.Mic), // short so six tabs fit; the screen itself is titled "Recordings"
+    Ask("Ask", Icons.Default.QuestionAnswer),
+    Recordings("Audio", Icons.Default.Mic), // the screen itself is titled "Recordings"
     Vault("Vault", Icons.Default.Folder),
     Settings("Settings", Icons.Default.Settings),
 }
@@ -93,10 +98,13 @@ fun AppScreen(
     var tab by remember { mutableStateOf(Tab.Home) }
     if (tab !in tabs) tab = Tab.Home
 
+    // The keyboard needs the room while typing a question, so the bar steps aside.
+    val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0 && tab == Tab.Ask
+
     Scaffold(
         containerColor = Color.Transparent,
         bottomBar = {
-            GlassBar(Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
+            if (!typing) GlassBar(Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
                 NavigationBar(
                     modifier = Modifier.padding(horizontal = 6.dp),
                     containerColor = Color.Transparent,
@@ -107,9 +115,10 @@ fun AppScreen(
                             selected = tab == t,
                             onClick = { tab = t },
                             icon = { Icon(t.icon, contentDescription = t.label) },
+                            alwaysShowLabel = false,
                             label = { Text(t.label, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false) },
                             colors = NavigationBarItemDefaults.colors(
-                                // No pill: six tabs leave each one narrower than the indicator, which got clipped.
+                                // No pill: seven tabs leave each one narrower than the indicator, which got clipped.
                                 indicatorColor = Color.Transparent,
                                 selectedIconColor = MaterialTheme.colorScheme.primary,
                                 selectedTextColor = MaterialTheme.colorScheme.primary,
@@ -126,9 +135,13 @@ fun AppScreen(
         when (tab) {
             Tab.Home ->
                 if (decoy) DecoyHomeScreen(content)
-                else HomeScreen(vm, permissions, onRequestPermissions, onOpenExactAlarmSettings, onRequestBatteryExemption, content)
+                else HomeScreen(
+                    vm, permissions, onRequestPermissions, onOpenExactAlarmSettings, onRequestBatteryExemption,
+                    onOpenAsk = { tab = Tab.Ask }, modifier = content,
+                )
             Tab.Schedule -> ScheduleScreen(vm, content)
             Tab.Todo -> TodoScreen(vm, content)
+            Tab.Ask -> AskScreen(vm, permissions.mic, onRequestPermissions, content)
             Tab.Recordings -> RecordingsScreen(vm, permissions.mic, content)
             Tab.Vault -> VaultScreen(vm, content)
             Tab.Settings -> SettingsScreen(vm, content)
@@ -162,6 +175,7 @@ private fun HomeScreen(
     onRequestPermissions: () -> Unit,
     onOpenExactAlarmSettings: () -> Unit,
     onRequestBatteryExemption: () -> Unit,
+    onOpenAsk: () -> Unit,
     modifier: Modifier,
 ) {
     val armed by vm.armed.collectAsStateValue()
@@ -280,7 +294,7 @@ private fun HomeScreen(
             Text("Record 10-second test")
         }
 
-        AssistantCard()
+        AssistantCard(vm, onOpenAsk)
     }
 }
 
@@ -312,13 +326,13 @@ private fun DecoyHomeScreen(modifier: Modifier) {
                 )
             }
         }
-        AssistantCard()
     }
 }
 
 @Composable
-private fun AssistantCard() {
-    GlassCard(Modifier.fillMaxWidth()) {
+private fun AssistantCard(vm: MainViewModel, onOpen: () -> Unit) {
+    val ui by vm.assistant.ui.collectAsStateValue()
+    GlassCard(Modifier.fillMaxWidth(), onClick = onOpen) {
         Row(
             Modifier.padding(20.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -328,7 +342,7 @@ private fun AssistantCard() {
             Column {
                 Text("AI assistant", fontWeight = FontWeight.Bold)
                 Text(
-                    "Coming soon — your assistant will connect here.",
+                    assistantStatus(ui.link, ui.config.isSet) + " · tap to ask",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

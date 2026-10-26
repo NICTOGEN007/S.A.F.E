@@ -80,3 +80,15 @@ data class TodoTask(
 ) {
     val repeating: Boolean get() = daysMask != 0
 }
+
+/**
+ * One line of the Ask conversation, kept in the real profile's database only (so a wipe takes it too).
+ * [fromUser] is true for what you said or typed, false for the assistant's answers and announcements.
+ */
+@Entity(tableName = "chat_messages")
+data class ChatMessage(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val fromUser: Boolean,
+    val text: String,
+    val createdAt: Long,
+)

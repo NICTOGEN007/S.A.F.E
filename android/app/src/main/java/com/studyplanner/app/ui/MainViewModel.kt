@@ -8,6 +8,7 @@ import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.studyplanner.app.ai.AssistantController
 import com.studyplanner.app.cloud.CloudBackend
 import com.studyplanner.app.cloud.CloudConfig
 import com.studyplanner.app.cloud.CloudConfigStore
@@ -17,6 +18,7 @@ import com.studyplanner.app.crypto.UnlockResult
 import com.studyplanner.app.crypto.Vault
 import com.studyplanner.app.StudyPlannerApp
 import com.studyplanner.app.data.AppDatabase
+import com.studyplanner.app.data.ChatMessage
 import com.studyplanner.app.data.DestroyReport
 import com.studyplanner.app.data.SelfDestruct
 import com.studyplanner.app.data.Profile
@@ -91,6 +93,20 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         .flatMapLatest { p -> if (p == Profile.REAL) db(p).vaultDao().observeAll() else flowOf(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    // --- the assistant (real profile only) ---
+
+    val assistant = AssistantController(app, viewModelScope)
+    val chat: StateFlow<List<ChatMessage>> = activeProfile
+        .flatMapLatest { p -> if (p == Profile.REAL) db(p).chatDao().observeAll() else flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    init {
+        // The line to the server, the microphone and the spoken answers exist only while the real profile is open.
+        viewModelScope.launch {
+            activeProfile.collect { p -> if (p == Profile.REAL) assistant.activate() else assistant.deactivate() }
+        }
+    }
+
     // --- vault lifecycle ---
 
     fun setup(real: CharArray, decoy: CharArray, lockdown: CharArray, onDone: (String) -> Unit) =
@@ -117,6 +133,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     /** Shows the wipe screen at once, then erases everything local (cloud copies are left alone). */
     private fun selfDestruct() {
         _destruct.value = Destruct()
+        assistant.deactivate()
         // The app scope, not the screen's: the wipe must finish even if the screen is closed.
         StudyPlannerApp.appScope.launch { _destruct.value = Destruct(SelfDestruct.execute(app)) }
     }

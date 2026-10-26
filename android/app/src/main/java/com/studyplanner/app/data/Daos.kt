@@ -95,3 +95,19 @@ interface TodoDao {
     @Delete
     suspend fun delete(task: TodoTask)
 }
+
+@Dao
+interface ChatDao {
+    @Query("SELECT * FROM chat_messages ORDER BY id")
+    fun observeAll(): Flow<List<ChatMessage>>
+
+    @Insert
+    suspend fun insert(message: ChatMessage): Long
+
+    @Query("DELETE FROM chat_messages")
+    suspend fun clear()
+
+    /** Keeps the newest [keep] lines so the history can't grow without end. */
+    @Query("DELETE FROM chat_messages WHERE id NOT IN (SELECT id FROM chat_messages ORDER BY id DESC LIMIT :keep)")
+    suspend fun trim(keep: Int)
+}
