@@ -80,3 +80,18 @@ interface VaultDao {
     @Delete
     suspend fun delete(item: VaultItem)
 }
+
+@Dao
+interface TodoDao {
+    @Query("SELECT * FROM todo_tasks")
+    fun observeAll(): Flow<List<TodoTask>>
+
+    @Query("SELECT * FROM todo_tasks WHERE alarm = 1")
+    suspend fun alarmTasks(): List<TodoTask>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(task: TodoTask): Long
+
+    @Delete
+    suspend fun delete(task: TodoTask)
+}

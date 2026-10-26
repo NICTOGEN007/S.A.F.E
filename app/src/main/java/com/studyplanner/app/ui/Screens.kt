@@ -23,18 +23,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SmartToy
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -72,7 +71,8 @@ data class PermissionState(
 private enum class Tab(val label: String, val icon: ImageVector) {
     Home("Home", Icons.Default.Home),
     Schedule("Schedule", Icons.Default.CalendarMonth),
-    Recordings("Recordings", Icons.Default.Mic),
+    Todo("To-do", Icons.Default.Checklist),
+    Recordings("Audio", Icons.Default.Mic), // short so six tabs fit; the screen itself is titled "Recordings"
     Vault("Vault", Icons.Default.Folder),
     Settings("Settings", Icons.Default.Settings),
 }
@@ -97,16 +97,21 @@ fun AppScreen(
         containerColor = Color.Transparent,
         bottomBar = {
             GlassBar(Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
-                NavigationBar(containerColor = Color.Transparent, windowInsets = WindowInsets(0, 0, 0, 0)) {
+                NavigationBar(
+                    modifier = Modifier.padding(horizontal = 6.dp),
+                    containerColor = Color.Transparent,
+                    windowInsets = WindowInsets(0, 0, 0, 0),
+                ) {
                     tabs.forEach { t ->
                         NavigationBarItem(
                             selected = tab == t,
                             onClick = { tab = t },
                             icon = { Icon(t.icon, contentDescription = t.label) },
-                            label = { Text(t.label, style = MaterialTheme.typography.labelSmall) },
+                            label = { Text(t.label, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false) },
                             colors = NavigationBarItemDefaults.colors(
-                                indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
-                                selectedIconColor = MaterialTheme.colorScheme.onSurface,
+                                // No pill: six tabs leave each one narrower than the indicator, which got clipped.
+                                indicatorColor = Color.Transparent,
+                                selectedIconColor = MaterialTheme.colorScheme.primary,
                                 selectedTextColor = MaterialTheme.colorScheme.primary,
                                 unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -123,17 +128,27 @@ fun AppScreen(
                 if (decoy) DecoyHomeScreen(content)
                 else HomeScreen(vm, permissions, onRequestPermissions, onOpenExactAlarmSettings, onRequestBatteryExemption, content)
             Tab.Schedule -> ScheduleScreen(vm, content)
-            Tab.Recordings -> RecordingsScreen(vm, content)
+            Tab.Todo -> TodoScreen(vm, content)
+            Tab.Recordings -> RecordingsScreen(vm, permissions.mic, content)
             Tab.Vault -> VaultScreen(vm, content)
             Tab.Settings -> SettingsScreen(vm, content)
         }
     }
 }
 
+/** App title for the top of a screen: owl badge plus the stamped wordmark. */
+@Composable
+fun SafeHeader() {
+    Row(Modifier.padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        OwlBadge(size = 52.dp)
+        SafeWordmark(tile = 40.dp)
+    }
+}
+
 @Composable
 fun ScreenTitle(title: String, subtitle: String? = null) {
     Column(Modifier.padding(top = 8.dp, bottom = 4.dp)) {
-        Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+        Text(title, style = MaterialTheme.typography.headlineMedium)
         if (subtitle != null) {
             Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -165,7 +180,7 @@ private fun HomeScreen(
         modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        ScreenTitle("Study Planner")
+        SafeHeader()
 
         GlassCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -278,7 +293,7 @@ internal fun PulsingDot() {
         animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
         label = "pulseAlpha",
     )
-    Box(Modifier.size(12.dp).alpha(a).background(Color(0xFFFF5C7A), CircleShape))
+    Box(Modifier.size(12.dp).alpha(a).background(MaterialTheme.colorScheme.primary, CircleShape))
 }
 
 @Composable
@@ -287,7 +302,7 @@ private fun DecoyHomeScreen(modifier: Modifier) {
         modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        ScreenTitle("Study Planner")
+        SafeHeader()
         GlassCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Welcome back", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)

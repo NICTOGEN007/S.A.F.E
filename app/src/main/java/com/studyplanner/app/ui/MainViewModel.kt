@@ -11,24 +11,31 @@ import androidx.lifecycle.viewModelScope
 import com.studyplanner.app.cloud.CloudBackend
 import com.studyplanner.app.cloud.CloudConfig
 import com.studyplanner.app.cloud.CloudConfigStore
-import com.studyplanner.app.cloud.RemoteUnlock
 import com.studyplanner.app.cloud.UploadWorker
 import com.studyplanner.app.crypto.FileCrypto
 import com.studyplanner.app.crypto.UnlockResult
 import com.studyplanner.app.crypto.Vault
+import com.studyplanner.app.StudyPlannerApp
 import com.studyplanner.app.data.AppDatabase
+import com.studyplanner.app.data.DestroyReport
+import com.studyplanner.app.data.SelfDestruct
 import com.studyplanner.app.data.Profile
 import com.studyplanner.app.data.Recording
 import com.studyplanner.app.data.ScheduleSlot
 import com.studyplanner.app.data.SettingsStore
 import com.studyplanner.app.data.SkipDate
+import com.studyplanner.app.data.TodoTask
 import com.studyplanner.app.data.VaultItem
 import com.studyplanner.app.recording.RecorderStatus
 import com.studyplanner.app.recording.RecordingFiles
 import com.studyplanner.app.recording.TimetableService
+import com.studyplanner.app.todo.TodoAlarms
 import com.studyplanner.app.vault.VaultFileStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -39,6 +46,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+
+/** Playhead and length of the clip being played, in milliseconds. */
+data class PlaybackPosition(val positionMs: Int = 0, val durationMs: Int = 0)
 
 /**
  * Backs every screen. Data flows follow [Vault.activeProfile]: in the REAL
@@ -86,9 +96,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun setup(real: CharArray, decoy: CharArray, lockdown: CharArray, onDone: (String) -> Unit) =
         viewModelScope.launch {
             val code = withContext(Dispatchers.Default) {
-                val c = Vault.setup(real, decoy, lockdown)
-                RemoteUnlock.provision(app, c)
-                c
+                Vault.setup(real, decoy, lockdown)
             }
             onDone(code)
         }
@@ -96,14 +104,25 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun unlock(password: CharArray, onResult: (UnlockResult) -> Unit) = viewModelScope.launch {
         val result = withContext(Dispatchers.Default) { Vault.unlock(password) }
         if (result == UnlockResult.DECOY) seedDecoyIfEmpty()
-        // If this (or an earlier) entry triggered lockdown, make sure the cloud
-        // request is posted so a laptop can clear it. No-op otherwise.
-        withContext(Dispatchers.IO) { RemoteUnlock.ensureRequestPosted(app) }
+        if (result == UnlockResult.LOCKDOWN) selfDestruct()
         onResult(result)
     }
 
-    /** Called when the unlock screen appears, to pick up a laptop unlock promptly. */
-    fun checkRemoteUnlock() = viewModelScope.launch(Dispatchers.IO) { RemoteUnlock.poll(app) }
+    /** The self-destruct screen's state: null normally, then running, then done with what was destroyed. */
+    data class Destruct(val report: DestroyReport? = null)
+
+    private val _destruct = MutableStateFlow<Destruct?>(null)
+    val destruct: StateFlow<Destruct?> = _destruct
+
+    /** Shows the wipe screen at once, then erases everything local (cloud copies are left alone). */
+    private fun selfDestruct() {
+        _destruct.value = Destruct()
+        // The app scope, not the screen's: the wipe must finish even if the screen is closed.
+        StudyPlannerApp.appScope.launch { _destruct.value = Destruct(SelfDestruct.execute(app)) }
+    }
+
+    /** The animation is over: close the app, and let Android clear whatever is left. */
+    fun finishSelfDestruct() = SelfDestruct.closeApp(app)
 
     /** Gives the decoy a believable, lived-in timetable the first time it opens. */
     private suspend fun seedDecoyIfEmpty() = withContext(Dispatchers.IO) {
@@ -157,6 +176,11 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun recordTestClip() = TimetableService.test(app)
 
+    /** Start a manual recording, or stop and save the one in progress. Real profile only. */
+    fun toggleRecording() {
+        if (currentProfile() == Profile.REAL) TimetableService.toggle(app)
+    }
+
     fun saveSlot(slot: ScheduleSlot) = viewModelScope.launch {
         db(currentProfile()).scheduleDao().upsertSlot(slot)
         resyncIfReal()
@@ -175,6 +199,33 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun removeSkipDate(date: SkipDate) = viewModelScope.launch {
         db(currentProfile()).scheduleDao().removeSkipDate(date)
         resyncIfReal()
+    }
+
+    // --- to-do (REAL profile only; the decoy has no to-do tab) ---
+
+    val todos: StateFlow<List<TodoTask>> = activeProfile
+        .flatMapLatest { p -> if (p == Profile.REAL) db(p).todoDao().observeAll() else flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    init {
+        // Re-arm task alarms whenever the app starts, in case the system dropped them.
+        viewModelScope.launch { TodoAlarms.rescheduleAll(app) }
+    }
+
+    fun saveTask(task: TodoTask) = viewModelScope.launch {
+        db(Profile.REAL).todoDao().upsert(task.copy(title = task.title.trim()))
+        TodoAlarms.rescheduleAll(app)
+    }
+
+    fun deleteTask(task: TodoTask) = viewModelScope.launch {
+        db(Profile.REAL).todoDao().delete(task)
+        TodoAlarms.rescheduleAll(app)
+    }
+
+    /** Tick a task off or back on. A repeating task is ticked for today only. */
+    fun toggleTask(task: TodoTask, today: Long = java.time.LocalDate.now().toEpochDay()) {
+        val doneNow = if (task.repeating) task.doneOn == today else task.doneOn >= 0
+        saveTask(task.copy(doneOn = if (doneNow) -1 else today))
     }
 
     // --- cloud sync config ---
@@ -245,7 +296,11 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private val _nowPlayingId = MutableStateFlow<Long?>(null)
     val nowPlayingId: StateFlow<Long?> = _nowPlayingId
+    private val _playback = MutableStateFlow(PlaybackPosition())
+    /** Where the playing clip is, for the seek bar. */
+    val playback: StateFlow<PlaybackPosition> = _playback
     private var player: MediaPlayer? = null
+    private var ticker: Job? = null
     private var decryptedTemp: File? = null
 
     fun togglePlayback(recording: Recording) {
@@ -268,6 +323,27 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 start()
             }
             _nowPlayingId.value = recording.id
+            startTicker()
+        }
+    }
+
+    /** Jumps the playing clip to [positionMs]; the bar updates straight away. */
+    fun seekTo(positionMs: Int) {
+        val p = player ?: return
+        val target = positionMs.coerceIn(0, p.duration.coerceAtLeast(0))
+        p.runCatching { seekTo(target) }
+        _playback.value = _playback.value.copy(positionMs = target)
+    }
+
+    private fun startTicker() {
+        ticker?.cancel()
+        ticker = viewModelScope.launch {
+            while (isActive) {
+                player?.runCatching {
+                    _playback.value = PlaybackPosition(currentPosition, duration.coerceAtLeast(0))
+                }
+                delay(250)
+            }
         }
     }
 
@@ -320,6 +396,9 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     private fun stopPlayback() {
+        ticker?.cancel()
+        ticker = null
+        _playback.value = PlaybackPosition()
         player?.runCatching { stop() }
         player?.release()
         player = null

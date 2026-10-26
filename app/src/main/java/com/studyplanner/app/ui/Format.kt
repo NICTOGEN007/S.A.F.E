@@ -79,6 +79,15 @@ fun formatDuration(ms: Long): String {
     }
 }
 
+/** Playhead style: `4:07`, or `1:04:07` past an hour. */
+fun formatClock(ms: Int): String {
+    val total = (ms / 1000).coerceAtLeast(0)
+    val h = total / 3600
+    val m = total % 3600 / 60
+    val sec = total % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
+}
+
 fun formatSize(bytes: Long): String {
     val mb = bytes / (1024.0 * 1024.0)
     return when {

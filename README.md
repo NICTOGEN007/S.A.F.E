@@ -1,4 +1,4 @@
-# Study Planner
+# S.A.F.E
 
 A personal Android app for your own phone. It looks like a plain study planner,
 but behind a three-password lock it records your lectures on your class
@@ -29,11 +29,10 @@ all built and verified. The remaining nice-to-haves are listed in the roadmap.
 - A **three-password lock** (section 7):
   - your real password opens the real app;
   - a decoy password opens an innocent, separate study planner;
-  - a lockdown password silently seals the app until you clear it.
+  - a lockdown password is a self-destruct: it instantly wipes everything on the phone (cloud copies stay).
 - **Everything is encrypted** on the phone (section 6): recordings and vault
   files, with the keys protected by your password and the phone's secure chip.
-- A one-time **recovery code**, your backup way in and the key to the laptop
-  unlock.
+- A one-time **recovery code**, your backup way in if you forget the real password.
 - The app **auto-locks** whenever it leaves the foreground, plus a **Lock now**
   button.
 
@@ -43,8 +42,6 @@ all built and verified. The remaining nice-to-haves are listed in the roadmap.
 - Optional **cloud backup** over WebDAV (section 8): recordings are uploaded
   already-encrypted, and can be fetched back for playback if the local copy was
   cleaned up.
-- **Remote unlock** of a lockdown from your laptop via `tools/unlock.py`
-  (section 8).
 
 **Assistant**
 - A placeholder card for the AI assistant, ready to wire up to your backend.
@@ -115,9 +112,9 @@ For recording to survive in the background on a Samsung phone, do this once:
 1. Open the app and grant **Microphone** and **Notifications** when asked.
 2. Tap **Open settings** on the "Exact alarms off" card and allow exact alarms.
 3. Keep Samsung from sleeping the app:
-   - **Settings → Apps → Study Planner → Battery → Unrestricted.**
+   - **Settings → Apps → S.A.F.E → Battery → Unrestricted.**
    - **Settings → Battery → Background usage limits → Never sleeping apps →**
-     add Study Planner.
+     add S.A.F.E.
 4. On first launch you'll set your three passwords and be shown your recovery
    code once — **write it down and keep it off the phone.**
 5. (Optional) Turn on cloud backup in **Settings → Cloud backup** (section 8).
@@ -202,9 +199,7 @@ app/src/main/java/com/studyplanner/app/
 │   ├── CloudConfig.kt      # Encrypted WebDAV settings (type/url/user/pass)
 │   ├── CloudBackend.kt     # Backend interface + factory
 │   ├── WebDavBackend.kt    # PUT/GET/DELETE over HTTP(S) basic auth
-│   ├── UploadWorker.kt     # Uploads encrypted recordings in the background
-│   ├── RemoteUnlock.kt     # Lockdown request/ack via the cloud folder
-│   └── LockdownCheckWorker.kt # Polls for the laptop's unlock ack
+│   └── UploadWorker.kt     # Uploads encrypted recordings in the background
 ├── vault/
 │   └── VaultFileStore.kt   # Import / view / export encrypted vault files
 ├── data/
@@ -235,8 +230,6 @@ app/src/main/java/com/studyplanner/app/
     ├── VaultScreen.kt      # Encrypted files and images
     ├── Format.kt           # Time / size / date text helpers
     └── UiExt.kt            # Small Compose helper
-
-tools/unlock.py             # Laptop script to lift a lockdown via the cloud
 ```
 
 ---
@@ -267,8 +260,8 @@ encrypted, once per way-in:
   app's files off the phone can't guess your password offline — they'd need the
   phone. That's what makes even a short PIN safe *on the device itself*.
 - The **recovery slot**: your one-time **recovery code** → PBKDF2 → the key that
-  encrypts the private key. No hardware binding here, because it must work from
-  your laptop after a reinstall — but the code is ~150 bits of randomness, so
+  encrypts the private key. No hardware binding here, because it must work off the
+  phone — but the code is ~150 bits of randomness, so
   guessing it is hopeless anyway.
 
 A wrong password simply fails the slot's authentication check and shows
@@ -296,10 +289,17 @@ marker that proves the password):
   settings and recordings space — seeded with a few believable classes). It has
   no recordings tab and no recorder, so nothing hints at the real app. Someone
   who makes you open the app sees an ordinary planner.
-- **Lockdown password** → opens the decoy *and* silently seals the real side.
-  From then on even the correct real password only opens the decoy. Recording
-  keeps running in the background. Only your recovery code (in-app) or the
-  laptop unlock (section 8) lifts it.
+- **Lockdown password** → the self-destruct. The moment it is typed the key
+  slots and the hardware key are destroyed, so every encrypted file is
+  unreadable, and then everything the app keeps on the phone is deleted:
+  recordings, vault files, databases, settings, cloud credentials, logs. A
+  full-screen animation plays ("You couldn't fool me.") and the app closes. The
+  next launch is a clean first run. It cannot be undone — not even by the
+  recovery code — so pick a password you will never type by accident. Files
+  already in your cloud folder are left alone, but they are encrypted with a key
+  that no longer exists, so they can't be read afterwards.
+  If the app is killed partway through, a marker file makes the next start
+  finish the wipe.
 
 The decoy's data lives in a separate database and file area (`Profile.DECOY`),
 so the decoy can never surface anything real. A wrong password just says
@@ -311,7 +311,7 @@ so the decoy can never surface anything real. A wrong password just says
 
 ---
 
-## 8. Cloud backup & remote unlock
+## 8. Cloud backup
 
 **Backup (WebDAV).** In **Settings → Cloud backup** you can point the app at a
 WebDAV folder (Nextcloud, a NAS, or your own server) with a URL, username and
@@ -326,21 +326,6 @@ playback fetches it back automatically.
 Google Drive isn't wired yet: it needs a Google OAuth client tied to your app's
 signing key, which only you can create. WebDAV covers the "my own server" case
 you asked for.
-
-**Remote unlock.** When the app is locked down it drops a small request file
-(`planner_sync.json`) into the cloud folder with a random id and a salt. On your
-laptop, run:
-
-```bash
-python3 tools/unlock.py            # prompts for the WebDAV details + recovery code
-```
-
-The script re-derives a key from your recovery code (same PBKDF2 as the app —
-verified to match byte-for-byte), signs the id with HMAC, and writes back
-`planner_ack.json`. The phone checks for that ack (every ~15 minutes, and the
-moment you open the lock screen), verifies the signature, and lifts the
-lockdown. A roommate who can see the cloud folder can't forge the ack: the key
-comes from the recovery code they don't have.
 
 ---
 
@@ -361,7 +346,7 @@ modified in place — it's store, view and export only, as you asked.
 2. ✅ Encrypted storage + the key/recovery-code design.
 3. ✅ 30-day auto-delete job + skip-date picker UI.
 4. ✅ Three-password lock screen (real + decoy + lockdown).
-5. ✅ Duress lockdown + laptop unlock (`unlock.py`).
+5. ✅ Duress self-destruct (lockdown password wipes the phone).
 6. ✅ Encrypted cloud sync (WebDAV).
 7. ✅ Secure vault for images and files.
 8. Remaining hardening & extras:

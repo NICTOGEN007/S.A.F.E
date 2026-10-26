@@ -1,7 +1,6 @@
 package com.studyplanner.app.recording
 
 import android.app.Notification
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -26,7 +25,13 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /** What the recorder is doing right now, for the UI. */
-data class RecorderStatus(val recording: Boolean = false, val label: String? = null, val since: Long? = null)
+data class RecorderStatus(
+    val recording: Boolean = false,
+    val label: String? = null,
+    val since: Long? = null,
+    /** Started by the user's button rather than the timetable: it runs until they stop it. */
+    val manual: Boolean = false,
+)
 
 /**
  * Persistent foreground service (microphone type) that stays alive while the
@@ -51,6 +56,9 @@ class TimetableService : LifecycleService() {
     private data class Session(val slotId: Long?, val label: String, val hourStart: Long, val manual: Boolean)
     private var session: Session? = null
 
+    /** After the user stops a scheduled clip, the timetable stays quiet until this time (the next clock hour). */
+    private var holdUntil = 0L
+
     override fun onCreate() {
         super.onCreate()
         isRunning = true
@@ -69,16 +77,18 @@ class TimetableService : LifecycleService() {
         val action = intent?.action
         EventLog.add(this, "Service command: ${action?.substringAfterLast('.') ?: "restarted by system"}")
         // Starts that came through startForegroundService() must re-assert foreground.
-        if (action == ACTION_ARM || action == ACTION_TEST) startInForeground()
+        if (action == ACTION_ARM || action == ACTION_TEST || action == ACTION_TOGGLE) startInForeground()
 
         when (action) {
             ACTION_DISARM -> lifecycleScope.launch {
                 lock.withLock {
-                    stopClip()
+                    // A clip the user started by hand is theirs to stop.
+                    if (session?.manual == false) stopClip()
                     AlarmScheduler.cancel(applicationContext)
+                    if (session == null) stopSelf()
                 }
-                stopSelf()
             }
+            ACTION_TOGGLE -> lifecycleScope.launch { toggleManual() }
             ACTION_TEST -> lifecycleScope.launch { runTest() }
             else -> lifecycleScope.launch { reconcile() } // ARM, RECONCILE, sticky restart
         }
@@ -107,11 +117,11 @@ class TimetableService : LifecycleService() {
         val slots = dao.enabledSlots()
         val skip = dao.skipDates().map { it.epochDay }.toSet()
         val now = System.currentTimeMillis()
-        val active = RecordingPlan.activeAt(slots, skip, now)
+        val active = if (now < holdUntil) null else RecordingPlan.activeAt(slots, skip, now)
         val current = session
 
         when {
-            current?.manual == true -> Unit // a test clip finishes on its own
+            current?.manual == true -> Unit // a manual or test clip is ended by the user / its own timer
             active == null -> if (current != null) stopClip()
             else -> {
                 val hour = RecordingPlan.hourStart(now)
@@ -126,14 +136,35 @@ class TimetableService : LifecycleService() {
             ?: AlarmScheduler.cancel(ctx)
     }
 
+    /**
+     * The one record button. Idle: start a clip now. Recording: stop and save it.
+     * Stopping a scheduled clip also pauses the timetable until the next clock
+     * hour, so it isn't restarted a moment later; the next hourly cut picks it up.
+     */
+    private suspend fun toggleManual() {
+        lock.withLock {
+            val current = session
+            if (current != null) {
+                if (!current.manual) holdUntil = RecordingPlan.nextHour(System.currentTimeMillis())
+                stopClip()
+            } else {
+                val now = System.currentTimeMillis()
+                startClip(Session(null, "Manual recording", RecordingPlan.hourStart(now), manual = true))
+            }
+        }
+        reconcile()
+    }
+
     /** Records a short clip immediately so the user can verify capture on-device. */
     private suspend fun runTest() {
+        val test = Session(null, "Test", RecordingPlan.hourStart(System.currentTimeMillis()), manual = true)
         lock.withLock {
             if (session != null) return // already recording something
-            startClip(Session(null, "Test", RecordingPlan.hourStart(System.currentTimeMillis()), manual = true))
+            startClip(test)
         }
         delay(10_000)
-        lock.withLock { if (session?.manual == true) stopClip() }
+        // Only end our own clip — the user may have stopped it and started another by hand.
+        lock.withLock { if (session === test) stopClip() }
         reconcile()
     }
 
@@ -149,8 +180,7 @@ class TimetableService : LifecycleService() {
         if (recorder.start(file, bitrate)) {
             session = next
             EventLog.add(applicationContext, "Recording started (class ${next.slotId ?: "test"})")
-            _status.value = RecorderStatus(true, next.label, recorder.startedAtMillis)
-            updateNotification(getString(R.string.recording_in_progress))
+            _status.value = RecorderStatus(true, next.label, recorder.startedAtMillis, next.manual)
         } else {
             Log.e(TAG, "Recorder failed to start for ${next.label}")
             EventLog.add(applicationContext, "Recorder failed to start")
@@ -166,7 +196,6 @@ class TimetableService : LifecycleService() {
         val endedAt = System.currentTimeMillis()
         _status.value = RecorderStatus()
         EventLog.add(applicationContext, "Recording stopped (${(endedAt - startedAt) / 1000}s)")
-        updateNotification(getString(R.string.recording_notification_text))
         if (file != null) {
             // Runs in the app scope so it completes even if the service stops.
             StudyPlannerApp.appScope.launch {
@@ -182,9 +211,7 @@ class TimetableService : LifecycleService() {
             ServiceCompat.startForeground(
                 this,
                 NOTIFICATION_ID,
-                buildNotification(
-                    getString(if (recorder.isRecording) R.string.recording_in_progress else R.string.recording_notification_text),
-                ),
+                buildNotification(getString(R.string.recording_notification_text)),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
             )
             inForeground = true
@@ -212,12 +239,6 @@ class TimetableService : LifecycleService() {
             .build()
     }
 
-    private fun updateNotification(text: String) {
-        if (!inForeground) return
-        val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        mgr.notify(NOTIFICATION_ID, buildNotification(text))
-    }
-
     companion object {
         private const val TAG = "TimetableService"
         private const val NOTIFICATION_ID = 1001
@@ -226,6 +247,7 @@ class TimetableService : LifecycleService() {
         const val ACTION_DISARM = "com.studyplanner.app.DISARM"
         const val ACTION_RECONCILE = "com.studyplanner.app.RECONCILE"
         const val ACTION_TEST = "com.studyplanner.app.TEST"
+        const val ACTION_TOGGLE = "com.studyplanner.app.TOGGLE"
 
         @Volatile var isRunning = false
             private set
@@ -240,6 +262,10 @@ class TimetableService : LifecycleService() {
         fun disarm(context: Context) {
             if (isRunning) context.startService(intent(context, ACTION_DISARM))
         }
+
+        /** Start a manual clip, or stop and save the one in progress. Call from the foreground. */
+        fun toggle(context: Context) =
+            context.startForegroundService(intent(context, ACTION_TOGGLE))
 
         fun test(context: Context) =
             context.startForegroundService(intent(context, ACTION_TEST))

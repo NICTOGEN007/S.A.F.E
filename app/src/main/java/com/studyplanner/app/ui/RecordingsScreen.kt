@@ -7,7 +7,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,13 +22,16 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -38,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.studyplanner.app.data.Recording
+import com.studyplanner.app.recording.RecorderStatus
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -47,10 +54,11 @@ private fun dayOf(r: Recording): LocalDate =
 
 /** Recordings grouped as date folders (newest first), each holding its hourly clips in order. */
 @Composable
-fun RecordingsScreen(vm: MainViewModel, modifier: Modifier) {
+fun RecordingsScreen(vm: MainViewModel, micGranted: Boolean, modifier: Modifier) {
     val recordings by vm.recordings.collectAsStateValue()
     val playingId by vm.nowPlayingId.collectAsStateValue()
     val status by vm.recorderStatus.collectAsStateValue()
+    val playback by vm.playback.collectAsStateValue()
 
     val days = remember(recordings) {
         recordings
@@ -78,7 +86,8 @@ fun RecordingsScreen(vm: MainViewModel, modifier: Modifier) {
                 "Filed by day. Deleted after 30 days — star one to keep it for good.",
             )
         }
-        if (status.recording) item(key = "live") { LiveClipCard(status.label, status.since) }
+        item(key = "record") { RecordButton(status, enabled = micGranted, onClick = vm::toggleRecording) }
+        if (status.recording) item(key = "live") { LiveClipCard(status) }
         if (recordings.isEmpty() && !status.recording) {
             item { Text("No recordings yet.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
@@ -101,6 +110,8 @@ fun RecordingsScreen(vm: MainViewModel, modifier: Modifier) {
                     ClipRow(
                         rec = rec,
                         playing = playingId == rec.id,
+                        playback = playback,
+                        onSeek = vm::seekTo,
                         onPlay = { vm.togglePlayback(rec) },
                         onKeep = { vm.toggleKeep(rec) },
                         onDelete = { vm.deleteRecording(rec) },
@@ -143,7 +154,7 @@ private fun DayHeader(
                 Icon(
                     if (allKept) Icons.Default.Star else Icons.Default.StarBorder,
                     contentDescription = if (allKept) "Unkeep day" else "Keep whole day",
-                    tint = if (allKept) Color(0xFFFFD166) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = if (allKept) Ochre else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Icon(
@@ -160,12 +171,15 @@ private fun DayHeader(
 private fun ClipRow(
     rec: Recording,
     playing: Boolean,
+    playback: PlaybackPosition,
+    onSeek: (Int) -> Unit,
     onPlay: () -> Unit,
     onKeep: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val end = rec.startedAt + rec.durationMs
     GlassCard(Modifier.fillMaxWidth().padding(start = 18.dp)) {
+      Column {
         Row(
             Modifier.fillMaxWidth().padding(start = 10.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -199,19 +213,65 @@ private fun ClipRow(
                 Icon(
                     if (rec.keepForever) Icons.Default.Star else Icons.Default.StarBorder,
                     contentDescription = "Keep",
-                    tint = if (rec.keepForever) Color(0xFFFFD166) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = if (rec.keepForever) Ochre else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             IconButton(onClick = onDelete) {
                 Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        if (playing) SeekBar(playback, onSeek)
+      }
+    }
+}
+
+/** Scrub bar for the clip being played; drag to rewind or fast-forward. */
+@Composable
+private fun SeekBar(playback: PlaybackPosition, onSeek: (Int) -> Unit) {
+    // While a finger is down the thumb follows it; the player is only moved on release.
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    val length = playback.durationMs.coerceAtLeast(1)
+    val shown = dragging ?: playback.positionMs.toFloat()
+    Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 6.dp)) {
+        Slider(
+            value = shown.coerceIn(0f, length.toFloat()),
+            onValueChange = { dragging = it },
+            onValueChangeFinished = {
+                dragging?.let { onSeek(it.toInt()) }
+                dragging = null
+            },
+            valueRange = 0f..length.toFloat(),
+            enabled = playback.durationMs > 0,
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            val style = MaterialTheme.typography.labelSmall
+            val color = MaterialTheme.colorScheme.onSurfaceVariant
+            Text(formatClock(shown.toInt()), style = style, color = color)
+            Text(formatClock(playback.durationMs), style = style, color = color)
+        }
+    }
+}
+
+/** One button for manual recording: starts a clip, or stops and saves the one running. */
+@Composable
+private fun RecordButton(status: RecorderStatus, enabled: Boolean, onClick: () -> Unit) {
+    val recording = status.recording
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth().height(56.dp),
+        colors = if (recording) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)
+        else glassButtonColors(),
+    ) {
+        Icon(if (recording) Icons.Default.Stop else Icons.Default.Mic, contentDescription = null)
+        Spacer(Modifier.width(10.dp))
+        Text(if (recording) "Stop & save" else "Start recording", fontWeight = FontWeight.Bold)
     }
 }
 
 /** The clip being captured right now. It joins its day folder once the hour ends. */
 @Composable
-private fun LiveClipCard(label: String?, since: Long?) {
+private fun LiveClipCard(status: RecorderStatus) {
     GlassCard(Modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
@@ -222,8 +282,9 @@ private fun LiveClipCard(label: String?, since: Long?) {
             Column {
                 Text("Recording now", fontWeight = FontWeight.Bold)
                 Text(
-                    "${label ?: "Class"} · since ${since?.let { clockText(it) } ?: "—"}. " +
-                        "It's saved to today's folder at the end of the hour.",
+                    "${status.label ?: "Class"} · since ${status.since?.let { clockText(it) } ?: "—"}. " +
+                        if (status.manual) "Saved to today's folder when you stop."
+                        else "Saved to today's folder at the end of the hour, or when you stop.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

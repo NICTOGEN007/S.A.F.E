@@ -7,6 +7,7 @@ import com.studyplanner.app.crypto.FileCrypto
 import com.studyplanner.app.crypto.Vault
 import com.studyplanner.app.data.AppDatabase
 import com.studyplanner.app.data.Recording
+import com.studyplanner.app.data.SelfDestruct
 import java.io.File
 import java.util.Collections
 
@@ -26,6 +27,11 @@ object ClipFinalizer {
     suspend fun finalize(context: Context, plain: File, startedAt: Long, endedAt: Long, label: String) {
         if (!inFlight.add(plain.absolutePath)) return
         try {
+            if (SelfDestruct.isPending(context)) {
+                // The phone is being wiped and the keys are gone: this clip can't be stored, and must not linger.
+                plain.delete()
+                return
+            }
             val enc = File(plain.parentFile, plain.nameWithoutExtension + ".enc")
             val part = File(plain.parentFile, enc.name + ".part")
             try {

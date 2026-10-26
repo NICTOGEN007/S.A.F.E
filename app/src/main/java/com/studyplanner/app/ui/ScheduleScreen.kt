@@ -27,11 +27,9 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -97,7 +95,7 @@ fun ScheduleScreen(vm: MainViewModel, modifier: Modifier) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(slot.label.ifBlank { "Class" }, fontWeight = FontWeight.Bold)
-                                if (slot.id == activeSlotId) GlassChip("NOW", tint = Color(0xFFFF5C7A))
+                                if (slot.id == activeSlotId) GlassChip("NOW", tint = MaterialTheme.colorScheme.primary)
                             }
                             Text("${minuteToText(slot.startMinute)} – ${minuteToText(slot.endMinute)}")
                             Text(

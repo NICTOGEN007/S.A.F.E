@@ -60,3 +60,23 @@ data class VaultItem(
     val sizeBytes: Long,
     val addedAt: Long,
 )
+
+/**
+ * A to-do with an optional alarm. [daysMask] uses the same bits as [ScheduleSlot] (Mon=bit0 .. Sun=bit6);
+ * 0 means a one-time task on [dateEpochDay]. A repeating task fires at [minuteOfDay] on each marked weekday.
+ *
+ * [doneOn] is the epoch day it was ticked off, or -1. A one-time task stays done; a repeating one is
+ * done only for that day, so it un-ticks itself the next time it comes round.
+ */
+@Entity(tableName = "todo_tasks")
+data class TodoTask(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val minuteOfDay: Int,
+    val daysMask: Int = 0,
+    val dateEpochDay: Long = 0,
+    val alarm: Boolean = true,
+    val doneOn: Long = -1,
+) {
+    val repeating: Boolean get() = daysMask != 0
+}

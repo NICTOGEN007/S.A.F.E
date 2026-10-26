@@ -13,7 +13,7 @@ import java.security.SecureRandom
 enum class VaultState { NEEDS_SETUP, LOCKED, UNLOCKED }
 
 /** What an unlock attempt resolved to. */
-enum class UnlockResult { FAILED, REAL, DECOY }
+enum class UnlockResult { FAILED, REAL, DECOY, LOCKDOWN }
 
 /**
  * Orchestrates the key hierarchy and the three-password behaviour.
@@ -21,15 +21,12 @@ enum class UnlockResult { FAILED, REAL, DECOY }
  * Four password slots each store `salt(16) || AES-GCM-sealed(payload)`:
  *  - **real**     → the master private keyset; opens the REAL profile.
  *  - **decoy**    → a random marker; opens the innocent DECOY profile.
- *  - **lockdown** → a random marker; flips the app into permanent lockdown,
- *                   then shows the DECOY profile.
+ *  - **lockdown** → a random marker; typing it is the self-destruct: the key
+ *                   slots and hardware key are destroyed on the spot (see
+ *                   [destroyKeys]) and [UnlockResult.LOCKDOWN] tells the caller
+ *                   to wipe everything else.
  *  - **recovery** → the master private keyset, unlocked by the recovery code;
- *                   also clears lockdown (the escape hatch, usable from a laptop
- *                   in a later milestone).
- *
- * Once locked down, even the correct real password only opens the decoy —
- * enforced here in the app, which is the right boundary for the roommate threat
- * this is built for. Only the recovery code lifts it.
+ *                   for when the real password is forgotten.
  */
 object Vault {
 
@@ -52,7 +49,6 @@ object Vault {
     private val decoySlot get() = File(dir, "slot_decoy.bin")
     private val lockdownSlot get() = File(dir, "slot_lockdown.bin")
     private val recoverySlot get() = File(dir, "slot_recovery.bin")
-    private val lockdownFlag get() = File(dir, "lockdown.flag")
 
     fun init(context: Context) {
         dir = File(context.filesDir, "vault").apply { mkdirs() }
@@ -64,12 +60,6 @@ object Vault {
     }
 
     val isSetup: Boolean get() = _state.value != VaultState.NEEDS_SETUP
-    val isLockedDown: Boolean get() = lockdownFlag.exists()
-
-    /** Lifts lockdown (called by the recovery code or a verified remote unlock). */
-    fun clearLockdown() {
-        lockdownFlag.delete()
-    }
 
     /**
      * First-run setup. Creates the master key pair and all four slots, and
@@ -105,27 +95,37 @@ object Vault {
             return enterDecoy()
         }
         if (openSlot(lockdownSlot) { salt -> Kdf.deriveFromPassword(password, salt) } != null) {
-            lockdownFlag.writeBytes(byteArrayOf(1))
-            return enterDecoy()
+            destroyKeys()
+            return UnlockResult.LOCKDOWN
         }
         val realPlain = openSlot(realSlot) { salt -> Kdf.deriveFromPassword(password, salt) }
-        if (realPlain != null) {
-            return if (isLockedDown) {
-                realPlain.fill(0)
-                enterDecoy() // correct password, but we're locked down → decoy only
-            } else {
-                enterReal(realPlain)
-            }
-        }
+        if (realPlain != null) return enterReal(realPlain)
         return UnlockResult.FAILED
     }
 
-    /** Recovery code opens the real profile and lifts any lockdown. */
+    /** Recovery code opens the real profile (for when the real password is forgotten). */
     fun unlockWithRecovery(code: CharArray): UnlockResult {
         val plain = openSlot(recoverySlot) { salt -> Kdf.deriveFromRecoveryCode(code, salt) }
             ?: return UnlockResult.FAILED
-        lockdownFlag.delete()
         return enterReal(plain)
+    }
+
+    /**
+     * The point of no return for the self-destruct. Erases the key slots and the hardware binding key, so
+     * every encrypted file — local or in the cloud — is unreadable from here on, then forgets what's in memory.
+     * Idempotent, and leaves the state alone so the UI doesn't flash the setup screen before the wipe screen.
+     */
+    fun destroyKeys() {
+        privateBytes?.fill(0)
+        privateBytes = null
+        cachedDecryptor = null
+        cachedEncryptor = null
+        _profile.value = null
+        runCatching { HardwareKey.destroy() }
+        if (::dir.isInitialized) {
+            dir.listFiles()?.forEach { it.delete() }
+            dir.mkdirs()
+        }
     }
 
     fun lock() {

@@ -10,6 +10,7 @@ import com.studyplanner.app.MainActivity
 import com.studyplanner.app.R
 import com.studyplanner.app.StudyPlannerApp
 import com.studyplanner.app.data.SettingsStore
+import com.studyplanner.app.todo.TodoAlarms
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -25,13 +26,28 @@ class BootReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action
+        val app = context.applicationContext
+
+        // A changed clock or time zone moves every alarm; just re-arm them, no "reopen" nudge.
+        if (action == Intent.ACTION_TIME_CHANGED || action == Intent.ACTION_TIMEZONE_CHANGED) {
+            val pending = goAsync()
+            CoroutineScope(Dispatchers.Default).launch {
+                try {
+                    TodoAlarms.rescheduleAll(app)
+                    AlarmScheduler.rescheduleAll(app)
+                } finally {
+                    pending.finish()
+                }
+            }
+            return
+        }
         if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED) return
 
-        val app = context.applicationContext
         EventLog.add(app, "Phone restarted or app updated")
         val pending = goAsync()
         CoroutineScope(Dispatchers.Default).launch {
             try {
+                TodoAlarms.rescheduleAll(app) // task alarms don't depend on the recorder being armed
                 if (!SettingsStore(app).armed.first()) return@launch
                 AlarmScheduler.rescheduleAll(app)
                 showReopen(app)

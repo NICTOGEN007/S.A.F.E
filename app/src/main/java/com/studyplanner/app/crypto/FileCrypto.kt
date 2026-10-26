@@ -58,7 +58,7 @@ object FileCrypto {
         val raw = enc.inputStream()
         val header = DataInputStream(raw)
         val magic = ByteArray(4).also { header.readFully(it) }
-        require(magic.contentEquals(MAGIC)) { "Not a Study Planner encrypted file" }
+        require(magic.contentEquals(MAGIC)) { "Not a S.A.F.E encrypted file" }
         val wrappedLen = header.readInt()
         require(wrappedLen in 1..8192) { "Corrupt header" }
         val wrapped = ByteArray(wrappedLen).also { header.readFully(it) }

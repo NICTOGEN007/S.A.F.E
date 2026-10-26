@@ -1,15 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Study Planner</string>
+    <string name="app_name">S.A.F.E</string>
     <string name="recording_channel_name">Timetable</string>
     <string name="recording_channel_desc">Shown while your timetable is active.</string>
     <string name="recording_notification_title">Timetable active</string>
     <string name="recording_notification_text">Your planner is running.</string>
-    <string name="recording_in_progress">Class in progress</string>
     <string name="alerts_channel_name">Timetable alerts</string>
     <string name="alerts_channel_desc">Reminders when your timetable needs attention.</string>
-    <string name="reopen_title">Open Study Planner</string>
+    <string name="reopen_title">Open S.A.F.E</string>
     <string name="reopen_text">Tap to resume your timetable after restart.</string>
     <string name="resume_title">Class time</string>
     <string name="resume_text">%1$s is on — tap to resume your timetable.</string>
+    <string name="todo_channel_name">Task reminders</string>
+    <string name="todo_channel_desc">A quiet note of which task just buzzed.</string>
+    <string name="todo_public_title">Reminder</string>
 </resources>
