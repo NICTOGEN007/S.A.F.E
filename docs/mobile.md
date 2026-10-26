@@ -90,12 +90,12 @@ python -m tools.pair
 
 In the app: unlock with your **real** password → **Ask** tab → ⚙ → enter both
 and **Save**. The status line says *Connected to your server*. Tap the
-microphone and talk (it stops by itself when you pause, or tap it again), or
-type. The round button turns into a stop button while it thinks or speaks;
-tapping it interrupts.
+**Talk** and speak (it stops by itself when you pause, or tap **Send**), or
+type. While it thinks the button says **Cancel**, and while it speaks,
+**Interrupt**.
 
-Typed questions are answered as text; spoken ones are answered out loud. The
-switch in ⚙ turns the spoken part off.
+Spoken questions are always answered out loud. Typed ones get a text answer
+unless the speaker button next to the box (Voice) is on.
 
 ## How it is kept safe
 
