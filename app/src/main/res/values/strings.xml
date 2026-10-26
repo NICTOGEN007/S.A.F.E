@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Study Planner</string>
+    <string name="recording_channel_name">Timetable</string>
+    <string name="recording_channel_desc">Shown while your timetable is active.</string>
+    <string name="recording_notification_title">Timetable active</string>
+    <string name="recording_notification_text">Your planner is running.</string>
+    <string name="recording_in_progress">Recording in progress</string>
+    <string name="reopen_title">Open Study Planner</string>
+    <string name="reopen_text">Tap to resume your timetable after restart.</string>
+</resources>
