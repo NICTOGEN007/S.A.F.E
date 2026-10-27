@@ -10,6 +10,7 @@ import com.studyplanner.app.crypto.MasterKeys
 import com.studyplanner.app.data.SelfDestruct
 import com.studyplanner.app.crypto.Vault
 import com.studyplanner.app.recording.CleanupWorker
+import com.studyplanner.app.todo.TodoAlarmReceiver
 import com.studyplanner.app.recording.EventLog
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -54,15 +55,18 @@ class StudyPlannerApp : Application() {
                 NotificationManager.IMPORTANCE_HIGH,
             ).apply { description = getString(R.string.alerts_channel_desc) },
         )
-        // Task alarms buzz the phone themselves; the notification is only a quiet note of which task.
+        // Task alarms buzz the phone directly, and this channel buzzes too as a backup for phones that
+        // block background vibration. No sound. A new id because a channel's vibration can't be changed.
+        manager.deleteNotificationChannel("todo_reminders")
         manager.createNotificationChannel(
             NotificationChannel(
                 TODO_CHANNEL_ID,
                 getString(R.string.todo_channel_name),
-                NotificationManager.IMPORTANCE_LOW,
+                NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
                 description = getString(R.string.todo_channel_desc)
-                enableVibration(false)
+                enableVibration(true)
+                vibrationPattern = TodoAlarmReceiver.VIBRATION_PATTERN
                 setSound(null, null)
                 setShowBadge(false)
             },
@@ -72,7 +76,7 @@ class StudyPlannerApp : Application() {
     companion object {
         const val CHANNEL_ID = "timetable_quiet"
         const val ALERTS_CHANNEL_ID = "timetable_alerts"
-        const val TODO_CHANNEL_ID = "todo_reminders"
+        const val TODO_CHANNEL_ID = "todo_reminders_v2"
 
         /** Process-wide scope for work that must outlive a screen or service (e.g. encrypting a clip). */
         val appScope = CoroutineScope(

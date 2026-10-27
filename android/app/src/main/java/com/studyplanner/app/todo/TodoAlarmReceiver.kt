@@ -8,6 +8,7 @@ import android.media.AudioAttributes
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.os.PowerManager
 import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -20,17 +21,21 @@ import com.studyplanner.app.recording.EventLog
 import com.studyplanner.app.ui.clockText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * A task's time has come: buzz the phone five times, then stay quiet. No sound is ever played, and the
- * reminder notification is silent too, so it only says which task it was.
+ * A task's time has come: buzz the phone five times, then stay quiet. No sound is ever played; the
+ * reminder notification only says which task it was (its channel vibrates as a backup).
  */
 class TodoAlarmReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext
         val pending = goAsync()
+        val wakeLock = (app.getSystemService(Context.POWER_SERVICE) as PowerManager)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "studyplanner:todo-buzz")
+        runCatching { wakeLock.acquire(15_000) }
         CoroutineScope(Dispatchers.Default).launch {
             try {
                 val now = System.currentTimeMillis()
@@ -44,9 +49,12 @@ class TodoAlarmReceiver : BroadcastReceiver() {
                     EventLog.add(app, "Task alarm: ${due.size} due")
                     buzz(app)
                     due.forEach { (task, occ) -> notify(app, task, occ) }
+                    // Keep the process awake until the buzzing has played out.
+                    delay(VIBRATION_PATTERN.sum() + 500)
                 }
                 TodoAlarms.rescheduleAll(app)
             } finally {
+                runCatching { if (wakeLock.isHeld) wakeLock.release() }
                 pending.finish()
             }
         }
@@ -64,7 +72,12 @@ class TodoAlarmReceiver : BroadcastReceiver() {
             .setUsage(AudioAttributes.USAGE_ALARM)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
+        if (!vibrator.hasVibrator()) {
+            EventLog.add(context, "Task alarm: this phone reports no vibrator")
+            return
+        }
         runCatching { vibrator.vibrate(VibrationEffect.createWaveform(VIBRATION_PATTERN, -1), attrs) }
+            .onFailure { EventLog.add(context, "Task alarm: vibrate failed (${it.javaClass.simpleName})") }
     }
 
     private fun notify(context: Context, task: TodoTask, occurrence: Long) {
@@ -81,7 +94,7 @@ class TodoAlarmReceiver : BroadcastReceiver() {
             .setSmallIcon(R.drawable.ic_stat_timetable)
             .setContentIntent(open)
             .setAutoCancel(true)
-            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(generic)
             .build()

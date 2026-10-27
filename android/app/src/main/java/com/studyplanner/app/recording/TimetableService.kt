@@ -169,6 +169,9 @@ class TimetableService : LifecycleService() {
     }
 
     private suspend fun startClip(next: Session) {
+        // A service started from an alarm (or restarted by the system) may have missed
+        // foreground status earlier; try again now before giving up.
+        if (!inForeground) startInForeground()
         if (!inForeground) {
             Log.w(TAG, "Not in foreground; can't use the microphone")
             EventLog.add(applicationContext, "Cannot record: service lost microphone rights — open the app once")

@@ -35,12 +35,14 @@ class AlarmReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(Dispatchers.Default).launch {
             try {
-                if (TimetableService.isRunning) {
-                    runCatching { app.startService(TimetableService.intent(app, TimetableService.ACTION_RECONCILE)) }
-                        .onFailure { Log.e(TAG, "Could not reach service", it) }
-                } else {
-                    notifyIfMissing(app)
-                }
+                // Always ask the service, even if it isn't running: an exact alarm
+                // briefly lets the app start a service from the background, and a
+                // killed/swiped-away app is the usual reason a class goes unrecorded.
+                // If the system refuses, fall back to the tap-to-resume nudge.
+                val reached = runCatching {
+                    app.startService(TimetableService.intent(app, TimetableService.ACTION_RECONCILE))
+                }.onFailure { Log.e(TAG, "Could not reach service", it) }.isSuccess
+                if (!reached) notifyIfMissing(app)
                 AlarmScheduler.rescheduleAll(app)
             } finally {
                 pending.finish()
