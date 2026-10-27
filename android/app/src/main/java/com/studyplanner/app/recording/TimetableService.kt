@@ -58,6 +58,7 @@ class TimetableService : LifecycleService() {
 
     /** After the user stops a scheduled clip, the timetable stays quiet until this time (the next clock hour). */
     private var holdUntil = 0L
+    private var lastNoteAt = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -66,6 +67,16 @@ class TimetableService : LifecycleService() {
         recorder = Recorder(this)
         settings = SettingsStore(this)
         startInForeground()
+        // Safety net: don't rely on the alarm alone. While this service is alive, re-check the
+        // timetable every 15 seconds (reconcile is idempotent) so a class never starts late
+        // because an alarm was delayed, dropped or threw.
+        lifecycleScope.launch {
+            while (true) {
+                delay(TICK_MS)
+                runCatching { reconcile() }
+                    .onFailure { EventLog.add(applicationContext, "Reconcile failed: ${it.javaClass.simpleName}: ${it.message}") }
+            }
+        }
         // Finish any clip a previous crash left as plaintext.
         lifecycleScope.launch {
             lock.withLock { ClipFinalizer.recoverOrphans(applicationContext, recorder.currentFile) }
@@ -119,6 +130,10 @@ class TimetableService : LifecycleService() {
         val now = System.currentTimeMillis()
         val active = if (now < holdUntil) null else RecordingPlan.activeAt(slots, skip, now)
         val current = session
+        if (active != null && current == null && now - lastNoteAt > 60_000) {
+            lastNoteAt = now
+            EventLog.add(ctx, "Class due; starting (foreground=$inForeground)")
+        }
 
         when {
             current?.manual == true -> Unit // a manual or test clip is ended by the user / its own timer
@@ -245,6 +260,7 @@ class TimetableService : LifecycleService() {
     companion object {
         private const val TAG = "TimetableService"
         private const val NOTIFICATION_ID = 1001
+        private const val TICK_MS = 15_000L
 
         const val ACTION_ARM = "com.studyplanner.app.ARM"
         const val ACTION_DISARM = "com.studyplanner.app.DISARM"
