@@ -12,6 +12,19 @@ entirely on the phone: no server and no account. The code is in `android/app/src
 | `NewsRepository.kt` | Fetch, rank, save to the database; both profiles get the same rows |
 | `NewsWorker.kt` | Refreshes every 3 hours when online and the battery is not low |
 | `NewsPrefs.kt` | Which topics are switched on (Settings, under More) |
+| `ArticleExtractor.kt` | Pulls the readable text out of a story's web page |
+| `ArticleRepository.kt` | Downloads a story's page and keeps the last 20 opened |
+| `ui/ReaderScreen.kt` | The in-app reader |
+
+## Reading a story in the app
+
+Tapping a story opens it in the in-app reader: the headline, the outlet, reading time and the article text, with no
+ads, menus or tracking scripts. Back returns to the list; the arrow at the top right opens the original page in the
+browser. The reader keeps headings, paragraphs, quotes and bullets. It does not show photos or video.
+
+Some stories can't be read this way: paywalled pages, pages built by JavaScript, sites that refuse the request, and
+Google News links (which are redirects). The reader says so and offers "Open in browser". A dropped connection shows
+"Couldn't load the story" with a Try again button.
 
 ## How a story is chosen
 
@@ -30,5 +43,7 @@ without notice. Use the same `name` for every feed from one outlet so it only co
 ## Privacy
 
 The phone contacts each news site directly over HTTPS, so each site sees the phone's IP address. Nothing goes
-through your assistant server, and nothing about the news is linked to your recordings. Tapping a story opens it
-in the phone's browser, which also locks the app when it goes to the background.
+through your assistant server, and nothing about the news is linked to your recordings. Tapping a story makes the
+phone fetch that one page directly, over HTTPS only, so the outlet sees the phone's IP address and which story was
+opened. Because the reader stays inside the app, the app does not lock itself the way it does when the browser takes
+over. "Open in browser" does hand over to the browser, which locks the app when it goes to the background.

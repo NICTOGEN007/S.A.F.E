@@ -2,8 +2,6 @@
 
 package com.studyplanner.app.ui
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -21,10 +19,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,7 +53,7 @@ internal fun briefOf(items: List<NewsItem>, enabled: Set<NewsTopic> = NewsTopic.
     items.filter { it.inBrief && topicOf(it) in enabled }.sortedByDescending { it.score }
 
 /**
- * The News tab: a short daily brief, or one topic's stories. Pull down to refresh. A story opens in the browser.
+ * The News tab: a short daily brief, or one topic's stories. Pull down to refresh. A story opens in the in-app reader.
  */
 @Composable
 fun NewsScreen(vm: MainViewModel, modifier: Modifier) {
@@ -65,8 +63,10 @@ fun NewsScreen(vm: MainViewModel, modifier: Modifier) {
     val offline by vm.newsOffline.collectAsStateValue()
     val topics by vm.newsTopics.collectAsStateValue()
     val now by rememberNow()
-    val context = LocalContext.current
     var picked by remember { mutableStateOf(NewsFilter.Brief) }
+    // The story open in the in-app reader, by id so a refresh underneath it doesn't close it.
+    var readingId by rememberSaveable { mutableStateOf<String?>(null) }
+    val reading = readingId?.let { id -> items.firstOrNull { it.id == id } }
     // A topic switched off in Settings can't stay selected.
     val filter = if (picked.topic == null || picked.topic in topics) picked else NewsFilter.Brief
 
@@ -79,8 +79,9 @@ fun NewsScreen(vm: MainViewModel, modifier: Modifier) {
         }
     }
 
-    fun open(link: String) {
-        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
+    if (reading != null) {
+        ReaderScreen(reading, now, onBack = { readingId = null }, modifier = modifier)
+        return
     }
 
     PullToRefreshBox(isRefreshing = refreshing, onRefresh = { vm.refreshNews(force = true) }, modifier = modifier) {
@@ -119,7 +120,7 @@ fun NewsScreen(vm: MainViewModel, modifier: Modifier) {
             items(shown.size, key = { shown[it].id }) { index ->
                 val item = shown[index]
                 val color = if (index == 0 && filter == NewsFilter.Brief) Bento.Blue else topicColor(topicOf(item))
-                StoryTile(item, color, big = index == 0, now = now, onOpen = { open(item.link) })
+                StoryTile(item, color, big = index == 0, now = now, onOpen = { readingId = item.id })
             }
 
             if (shown.isNotEmpty()) {
