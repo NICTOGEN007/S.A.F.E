@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Shown before Compose draws: the paper colour, so launch has no navy/white flash. -->
-    <color name="window_bg">#EAE1CD</color>
+    <!-- Shown before Compose draws: the canvas colour, so launch has no navy/white flash. -->
+    <color name="window_bg">#F3F3F6</color>
 </resources>

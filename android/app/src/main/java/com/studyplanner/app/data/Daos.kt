@@ -5,6 +5,7 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
@@ -110,4 +111,22 @@ interface ChatDao {
     /** Keeps the newest [keep] lines so the history can't grow without end. */
     @Query("DELETE FROM chat_messages WHERE id NOT IN (SELECT id FROM chat_messages ORDER BY id DESC LIMIT :keep)")
     suspend fun trim(keep: Int)
+}
+
+@Dao
+abstract class NewsDao {
+    @Query("SELECT * FROM news_items ORDER BY rank")
+    abstract fun observeAll(): Flow<List<NewsItem>>
+
+    @Query("DELETE FROM news_items")
+    abstract suspend fun clear()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun insertAll(items: List<NewsItem>)
+
+    @Transaction
+    open suspend fun replaceAll(items: List<NewsItem>) {
+        clear()
+        insertAll(items)
+    }
 }

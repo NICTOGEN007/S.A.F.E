@@ -2,7 +2,6 @@ package com.studyplanner.app.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -10,11 +9,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -26,14 +27,12 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
@@ -47,163 +46,153 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.studyplanner.app.R
 import kotlinx.coroutines.delay
-import kotlin.math.cos
-import kotlin.math.sin
-import kotlin.random.Random
 
-// The look: a linocut print. Cream paper, black ink, one vermilion accent — the owl's own palette.
-// (Names like Glass* are kept from the earlier theme so every screen picks the new look up unchanged.)
+// The look: bento. Flat colour tiles on a quiet canvas, big rounded corners, one chunky grotesque.
+// (Names like Glass* are kept from the earlier themes so every screen picks the new look up unchanged.)
 
-private val Paper = Color(0xFFEAE1CD)
-private val PaperRaised = Color(0xFFF6EFDF)
-private val PaperSunk = Color(0xFFDDD2B8)
-private val Ink = Color(0xFF232323)
-private val Vermilion = Color(0xFFB91C1C)
+/** The tile colours. Text on them is always [Bento.Ink] (white on [Bento.Blue]), in both themes. */
+object Bento {
+    val Ink = Color(0xFF141418)
+    val Blue = Color(0xFF4059FF)
+    val Lemon = Color(0xFFFFE45C)
+    val Coral = Color(0xFFFF7A59)
+    val Mint = Color(0xFF7DEFC0)
+    val Lilac = Color(0xFFC8B7FF)
+    val Sky = Color(0xFF8AD7FF)
 
-private val InkField = Color(0xFF1B1A18)
-private val InkRaised = Color(0xFF282623)
-private val InkHigh = Color(0xFF34312B)
-private val Cream = Color(0xFFEAE1CD)
-private val Ember = Color(0xFFE2573B)
+    /** The dark floating bar behind the bottom navigation, in both themes. */
+    val Bar = Color(0xFF26262E)
+    val BarIdle = Color(0xFF9A9AA6)
+
+    /** What to draw on top of a tile of colour [tile]. */
+    fun on(tile: Color): Color = if (tile == Blue) Color.White else Ink
+
+    /** Classes after the next one cycle through these. */
+    val Cycle = listOf(Lemon, Coral, Mint, Lilac, Sky)
+}
+
+private val CanvasDark = Color(0xFF141418)
+private val TileDark = Color(0xFF26262E)
+private val TileDarkHigh = Color(0xFF30303A)
+private val CanvasLight = Color(0xFFF3F3F6)
+private val TileLight = Color(0xFFFFFFFF)
 
 /** Gold for "kept" stars. */
 val Ochre = Color(0xFFD9A441)
 
 private val LightScheme = lightColorScheme(
-    primary = Vermilion,
-    onPrimary = PaperRaised,
-    primaryContainer = Color(0xFFF1C9BC),
-    onPrimaryContainer = Color(0xFF4A0B0B),
-    secondary = Color(0xFFC2410C),
-    onSecondary = PaperRaised,
-    secondaryContainer = Color(0xFFE4D5AF),
-    onSecondaryContainer = Ink,
-    tertiary = Color(0xFF3B6B58),
-    onTertiary = PaperRaised,
-    background = Paper,
-    onBackground = Ink,
-    surface = PaperRaised,
-    onSurface = Ink,
-    surfaceVariant = PaperSunk,
-    onSurfaceVariant = Color(0xFF574F42),
-    outline = Ink,
-    outlineVariant = Color(0x40232323),
-    error = Color(0xFF9F1239),
-    onError = PaperRaised,
-    errorContainer = Color(0xFFF3C5C5),
-    onErrorContainer = Color(0xFF3F0A0A),
-    surfaceContainer = PaperRaised,
-    surfaceContainerHigh = PaperRaised,
-    surfaceContainerHighest = Color(0xFFFBF6EA),
+    primary = Bento.Blue,
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFDDE2FF),
+    onPrimaryContainer = Color(0xFF0B1A8C),
+    secondary = Color(0xFFD9502E),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFFFE0D6),
+    onSecondaryContainer = Bento.Ink,
+    tertiary = Color(0xFF16805A),
+    onTertiary = Color.White,
+    background = CanvasLight,
+    onBackground = Bento.Ink,
+    surface = TileLight,
+    onSurface = Bento.Ink,
+    surfaceVariant = Color(0xFFE6E6EC),
+    onSurfaceVariant = Color(0xFF626270),
+    outline = Color(0xFFB4B4C0),
+    outlineVariant = Color(0xFFDADAE2),
+    error = Color(0xFFC62828),
+    onError = Color.White,
+    errorContainer = Color(0xFFFFDAD4),
+    onErrorContainer = Color(0xFF410002),
+    surfaceContainer = TileLight,
+    surfaceContainerHigh = TileLight,
+    surfaceContainerHighest = Color(0xFFF7F7FA),
 )
 
 private val DarkScheme = darkColorScheme(
-    primary = Ember,
-    onPrimary = InkField,
-    primaryContainer = Color(0xFF5C2318),
-    onPrimaryContainer = Color(0xFFF7D9D0),
-    secondary = Color(0xFFE39B54),
-    onSecondary = InkField,
-    secondaryContainer = Color(0xFF4A3F27),
-    onSecondaryContainer = Cream,
-    tertiary = Color(0xFF8FBF9F),
-    onTertiary = InkField,
-    background = InkField,
-    onBackground = Cream,
-    surface = InkRaised,
-    onSurface = Cream,
-    surfaceVariant = InkHigh,
-    onSurfaceVariant = Color(0xFFBDB39D),
-    outline = Color(0xB3EAE1CD),
-    outlineVariant = Color(0x33EAE1CD),
+    primary = Bento.Lemon,
+    onPrimary = Bento.Ink,
+    primaryContainer = Color(0xFF3A3410),
+    onPrimaryContainer = Color(0xFFFFF1A8),
+    secondary = Bento.Coral,
+    onSecondary = Bento.Ink,
+    secondaryContainer = Color(0xFF4D2A20),
+    onSecondaryContainer = Color(0xFFFFDAD0),
+    tertiary = Bento.Mint,
+    onTertiary = Bento.Ink,
+    background = CanvasDark,
+    onBackground = Color(0xFFF4F4F6),
+    surface = TileDark,
+    onSurface = Color(0xFFF4F4F6),
+    surfaceVariant = TileDarkHigh,
+    onSurfaceVariant = Color(0xFFA4A4B0),
+    outline = Color(0xFF5A5A66),
+    outlineVariant = Color(0xFF3A3A44),
     error = Color(0xFFFF8A7A),
-    onError = InkField,
+    onError = Bento.Ink,
     errorContainer = Color(0xFF5A1B16),
     onErrorContainer = Color(0xFFFFDAD3),
-    surfaceContainer = InkRaised,
-    surfaceContainerHigh = InkHigh,
-    surfaceContainerHighest = Color(0xFF3E3A33),
+    surfaceContainer = TileDark,
+    surfaceContainerHigh = TileDarkHigh,
+    surfaceContainerHighest = Color(0xFF3A3A44),
 )
 
 private val Display = FontFamily(
-    Font(R.font.dm_serif_display, FontWeight.Normal),
-    Font(R.font.dm_serif_display, FontWeight.Medium),
-    Font(R.font.dm_serif_display, FontWeight.SemiBold),
-    Font(R.font.dm_serif_display, FontWeight.Bold),
+    Font(R.font.bricolage_medium, FontWeight.Normal),
+    Font(R.font.bricolage_medium, FontWeight.Medium),
+    Font(R.font.bricolage_bold, FontWeight.SemiBold),
+    Font(R.font.bricolage_bold, FontWeight.Bold),
+    Font(R.font.bricolage_extrabold, FontWeight.ExtraBold),
 )
 
-/** The chunky slab used for the stamped wordmark. */
+/** The chunky slab used for the stamped wordmark on the lock screen. */
 val SlabFamily = FontFamily(Font(R.font.alfa_slab_one))
 
 private val Base = Typography()
-private val InkTypography = Typography(
+private val BentoTypography = Typography(
     displayLarge = Base.displayLarge.copy(fontFamily = Display),
     displayMedium = Base.displayMedium.copy(fontFamily = Display),
     displaySmall = Base.displaySmall.copy(fontFamily = Display),
     headlineLarge = Base.headlineLarge.copy(fontFamily = Display),
-    headlineMedium = Base.headlineMedium.copy(fontFamily = Display),
-    headlineSmall = Base.headlineSmall.copy(fontFamily = Display),
-    titleLarge = Base.titleLarge.copy(fontFamily = Display),
-    titleMedium = Base.titleMedium.copy(fontFamily = Display, fontWeight = FontWeight.Normal),
+    headlineMedium = Base.headlineMedium.copy(fontFamily = Display, fontWeight = FontWeight.Bold),
+    headlineSmall = Base.headlineSmall.copy(fontFamily = Display, fontWeight = FontWeight.Bold),
+    titleLarge = Base.titleLarge.copy(fontFamily = Display, fontWeight = FontWeight.Bold),
+    titleMedium = Base.titleMedium.copy(fontFamily = Display, fontWeight = FontWeight.Bold),
+    titleSmall = Base.titleSmall.copy(fontFamily = Display),
+    bodyLarge = Base.bodyLarge.copy(fontFamily = Display),
+    bodyMedium = Base.bodyMedium.copy(fontFamily = Display),
+    bodySmall = Base.bodySmall.copy(fontFamily = Display),
+    labelLarge = Base.labelLarge.copy(fontFamily = Display),
+    labelMedium = Base.labelMedium.copy(fontFamily = Display),
+    labelSmall = Base.labelSmall.copy(fontFamily = Display),
 )
 
-private val InkShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(18.dp),
-    extraLarge = RoundedCornerShape(22.dp),
+private val BentoShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(28.dp),
 )
 
 @Composable
 fun GlassTheme(content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()
     val scheme: ColorScheme = if (dark) DarkScheme else LightScheme
-    MaterialTheme(colorScheme = scheme, typography = InkTypography, shapes = InkShapes) {
-        // Surface supplies the default text colour; the paper draws behind it.
+    MaterialTheme(colorScheme = scheme, typography = BentoTypography, shapes = BentoShapes) {
+        // Surface supplies the default text colour; the canvas draws behind it.
         Surface(color = Color.Transparent, contentColor = scheme.onBackground) {
             GlassBackground(dark) { content() }
         }
     }
 }
 
-/** Paper (or, in the dark, ink-black stock): flat colour, soft aged edges and a scatter of grain. */
+/** The canvas: one flat colour. */
 @Composable
 fun GlassBackground(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    Box(
-        Modifier
-            .fillMaxSize()
-            .drawWithCache {
-                val w = size.width
-                val h = size.height
-                val base = if (dark) InkField else Paper
-                val fleck = if (dark) Cream else Ink
-                val rnd = Random(11)
-                val specks = List(520) {
-                    Triple(Offset(rnd.nextFloat() * w, rnd.nextFloat() * h), 0.5f + rnd.nextFloat() * 1.3f, 0.03f + rnd.nextFloat() * 0.07f)
-                }
-                val fibres = List(110) {
-                    val at = Offset(rnd.nextFloat() * w, rnd.nextFloat() * h)
-                    val angle = rnd.nextFloat() * 6.2832f
-                    val len = 6f + rnd.nextFloat() * 14f
-                    Triple(at, Offset(at.x + cos(angle) * len, at.y + sin(angle) * len), 0.03f + rnd.nextFloat() * 0.05f)
-                }
-                val edge = Brush.radialGradient(
-                    listOf(Color.Transparent, (if (dark) Color.Black else Color(0xFF8A6B2F)).copy(alpha = if (dark) 0.35f else 0.16f)),
-                    center = Offset(w / 2, h / 2),
-                    radius = maxOf(w, h) * 0.78f,
-                )
-                onDrawBehind {
-                    drawRect(base)
-                    drawRect(edge)
-                    specks.forEach { (at, r, a) -> drawCircle(fleck.copy(alpha = a), r, at) }
-                    fibres.forEach { (a, b, alpha) -> drawLine(fleck.copy(alpha = alpha), a, b, strokeWidth = 0.8f) }
-                }
-            },
-    ) { content() }
+    Box(Modifier.fillMaxSize().background(if (dark) CanvasDark else CanvasLight)) { content() }
 }
 
-/** A hard, un-blurred offset shadow, like a block that was inked a hair out of register. */
+/** A hard, un-blurred offset shadow. Still used by the lock screen's stamped wordmark. */
 fun Modifier.inkShadow(shape: Shape, offset: Dp = 4.dp, color: Color): Modifier = drawBehind {
     val o = offset.toPx()
     val outline = shape.createOutline(size, layoutDirection, this)
@@ -211,58 +200,54 @@ fun Modifier.inkShadow(shape: Shape, offset: Dp = 4.dp, color: Color): Modifier 
 }
 
 @Composable
-fun inkShadowColor(): Color = if (isSystemInDarkTheme()) Color(0xFF0B0A09) else Ink
+fun inkShadowColor(): Color = if (isSystemInDarkTheme()) Color(0xFF0B0A09) else Bento.Ink
 
 @Composable
 fun inkLine(): Color = MaterialTheme.colorScheme.outline
 
-private val CardShape = RoundedCornerShape(16.dp)
+private val CardShape = RoundedCornerShape(26.dp)
 
-/** A printed panel: raised paper, a firm ink outline and a hard offset shadow. */
+/**
+ * A tile. Plain ones are the neutral surface; pass a [container] colour from [Bento] for a coloured one
+ * (its text colour follows, so only use colour-aware text inside).
+ */
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
     shape: Shape = CardShape,
     onClick: (() -> Unit)? = null,
+    container: Color = MaterialTheme.colorScheme.surface,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(
-        modifier
-            .inkShadow(shape, 4.dp, inkShadowColor())
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.surface)
-            .border(BorderStroke(2.dp, inkLine()), shape)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        content = content,
-    )
+    val onTile = if (container == MaterialTheme.colorScheme.surface) MaterialTheme.colorScheme.onSurface else Bento.on(container)
+    CompositionLocalProvider(LocalContentColor provides onTile) {
+        Column(
+            modifier
+                .clip(shape)
+                .background(container)
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+            content = content,
+        )
+    }
 }
 
-/** The floating bar behind the bottom navigation. */
+/** The floating dark pill behind the bottom navigation. */
 @Composable
 fun GlassBar(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val shape = RoundedCornerShape(22.dp)
-    Box(
-        modifier
-            .inkShadow(shape, 4.dp, inkShadowColor())
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.surface)
-            .border(BorderStroke(2.dp, inkLine()), shape),
-    ) { content() }
+    Box(modifier.clip(CircleShape).background(Bento.Bar)) { content() }
 }
 
-/** A small stamped label, e.g. "NOW" or "KEPT". */
+/** A small label, e.g. "NOW" or "KEPT". */
 @Composable
 fun GlassChip(text: String, modifier: Modifier = Modifier, tint: Color = MaterialTheme.colorScheme.primary) {
-    val shape = RoundedCornerShape(6.dp)
     Text(
         text,
         modifier = modifier
-            .clip(shape)
-            .background(tint.copy(alpha = 0.14f))
-            .border(BorderStroke(1.5.dp, tint), shape)
-            .padding(horizontal = 8.dp, vertical = 2.dp),
+            .clip(CircleShape)
+            .background(tint.copy(alpha = 0.18f))
+            .padding(horizontal = 9.dp, vertical = 3.dp),
         style = MaterialTheme.typography.labelSmall,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.ExtraBold,
         color = tint,
         maxLines = 1,
         overflow = TextOverflow.Clip,
@@ -308,21 +293,21 @@ fun GlassField(
         visualTransformation = visualTransformation,
         keyboardOptions = keyboardOptions,
         keyboardActions = keyboardActions,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = glassFieldColors(),
         modifier = modifier,
     )
 }
 
 @Composable
-fun glassOutlineButtonBorder() = BorderStroke(2.dp, MaterialTheme.colorScheme.outline)
+fun glassOutlineButtonBorder() = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline)
 
-/** Solid ink buttons (cream ones in the dark); the vermilion is saved for live and selected things. */
+/** Solid accent buttons: lemon in the dark, blue in the light. */
 @Composable
 fun glassButtonColors() = ButtonDefaults.buttonColors(
-    containerColor = MaterialTheme.colorScheme.onBackground,
-    contentColor = MaterialTheme.colorScheme.background,
-    disabledContainerColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.18f),
+    containerColor = MaterialTheme.colorScheme.primary,
+    contentColor = MaterialTheme.colorScheme.onPrimary,
+    disabledContainerColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.14f),
     disabledContentColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.4f),
 )
 

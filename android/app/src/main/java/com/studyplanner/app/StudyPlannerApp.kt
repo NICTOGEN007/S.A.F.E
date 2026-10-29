@@ -8,6 +8,7 @@ import android.util.Log
 import com.studyplanner.app.cloud.UploadWorker
 import com.studyplanner.app.crypto.MasterKeys
 import com.studyplanner.app.data.SelfDestruct
+import com.studyplanner.app.news.NewsWorker
 import com.studyplanner.app.crypto.Vault
 import com.studyplanner.app.recording.CleanupWorker
 import com.studyplanner.app.todo.TodoAlarmReceiver
@@ -31,6 +32,7 @@ class StudyPlannerApp : Application() {
         createNotificationChannels()
         CleanupWorker.schedule(this)
         UploadWorker.schedulePeriodic(this)
+        NewsWorker.schedule(this)
     }
 
     private fun createNotificationChannels() {

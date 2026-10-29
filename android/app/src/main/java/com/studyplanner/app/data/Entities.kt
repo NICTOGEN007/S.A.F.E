@@ -92,3 +92,22 @@ data class ChatMessage(
     val text: String,
     val createdAt: Long,
 )
+
+/**
+ * A headline kept for the News tab. The table is replaced wholesale on each refresh, so it only ever holds
+ * the latest ranked stories: [rank] is the position within its [topic], [inBrief] marks the daily brief.
+ */
+@Entity(tableName = "news_items")
+data class NewsItem(
+    @PrimaryKey val id: String,
+    val topic: String,
+    val title: String,
+    val source: String,
+    val link: String,
+    val publishedAt: Long,
+    val score: Double,
+    /** How many different outlets reported it. */
+    val coverage: Int,
+    val inBrief: Boolean,
+    val rank: Int,
+)

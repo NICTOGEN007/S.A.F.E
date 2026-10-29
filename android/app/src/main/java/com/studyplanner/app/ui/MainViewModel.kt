@@ -21,7 +21,11 @@ import com.studyplanner.app.data.AppDatabase
 import com.studyplanner.app.data.ChatMessage
 import com.studyplanner.app.data.DestroyReport
 import com.studyplanner.app.data.SelfDestruct
+import com.studyplanner.app.data.NewsItem
 import com.studyplanner.app.data.Profile
+import com.studyplanner.app.news.NewsPrefs
+import com.studyplanner.app.news.NewsRepository
+import com.studyplanner.app.news.NewsTopic
 import com.studyplanner.app.data.Recording
 import com.studyplanner.app.data.ScheduleSlot
 import com.studyplanner.app.data.SettingsStore
@@ -59,6 +63,10 @@ data class PlaybackPosition(val positionMs: Int = 0, val durationMs: Int = 0)
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModel(private val app: Application) : AndroidViewModel(app) {
+
+    private companion object {
+        const val NEWS_STALE_MS = 60 * 60 * 1000L
+    }
 
     val vaultState = Vault.state
     val activeProfile: StateFlow<Profile?> = Vault.activeProfile
@@ -216,6 +224,38 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun removeSkipDate(date: SkipDate) = viewModelScope.launch {
         db(currentProfile()).scheduleDao().removeSkipDate(date)
         resyncIfReal()
+    }
+
+    // --- news (both profiles: it is public, so the decoy planner has a News tab too) ---
+
+    val news: StateFlow<List<NewsItem>> = activeProfile
+        .flatMapLatest { p -> if (p == null) flowOf(emptyList()) else db(p).newsDao().observeAll() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val newsRefreshing: StateFlow<Boolean> = NewsRepository.refreshing
+    val newsUpdatedAt: StateFlow<Long> = NewsRepository.updatedAt
+
+    private val _newsOffline = MutableStateFlow(false)
+    /** True when the last refresh reached no news site at all. */
+    val newsOffline: StateFlow<Boolean> = _newsOffline
+
+    init {
+        NewsRepository.loadUpdatedAt(app)
+        NewsPrefs.load(app)
+    }
+
+    val newsTopics: StateFlow<Set<NewsTopic>> = NewsPrefs.enabled
+
+    /** Switches a topic on or off. The stories on screen follow at once; a refresh brings the stored ones into line. */
+    fun setNewsTopic(topic: NewsTopic, on: Boolean) {
+        if (NewsPrefs.set(app, topic, on)) refreshNews(force = true)
+    }
+
+    /** Opening the tab refreshes only stale news; pulling down ([force]) always does. */
+    fun refreshNews(force: Boolean = false) {
+        viewModelScope.launch {
+            val outcome = if (force) NewsRepository.refresh(app) else NewsRepository.refreshIfStale(app, NEWS_STALE_MS)
+            if (outcome != NewsRepository.Outcome.Busy) _newsOffline.value = outcome == NewsRepository.Outcome.Offline
+        }
     }
 
     // --- to-do (REAL profile only; the decoy has no to-do tab) ---

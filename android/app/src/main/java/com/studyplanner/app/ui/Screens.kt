@@ -2,20 +2,25 @@
 
 package com.studyplanner.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,19 +28,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.Newspaper
 import androidx.compose.material.icons.filled.QuestionAnswer
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -51,18 +55,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.studyplanner.app.cloud.CloudConfig
 import com.studyplanner.app.cloud.CloudType
 import com.studyplanner.app.data.Profile
+import com.studyplanner.app.news.NewsTopic
 import com.studyplanner.app.recording.EventLog
 import com.studyplanner.app.recording.RecordingPlan
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
 data class PermissionState(
     val mic: Boolean,
@@ -71,16 +81,17 @@ data class PermissionState(
     val batteryUnrestricted: Boolean = true,
 )
 
-// Seven tabs: only the selected one shows its name, so they all fit.
+// Six tabs; the rarely-used ones (recordings, vault, settings) live under More.
 private enum class Tab(val label: String, val icon: ImageVector) {
     Home("Home", Icons.Default.Home),
     Schedule("Schedule", Icons.Default.CalendarMonth),
     Todo("To-do", Icons.Default.Checklist),
+    News("News", Icons.Default.Newspaper),
     Ask("Ask", Icons.Default.QuestionAnswer),
-    Recordings("Audio", Icons.Default.Mic), // the screen itself is titled "Recordings"
-    Vault("Vault", Icons.Default.Folder),
-    Settings("Settings", Icons.Default.Settings),
+    More("More", Icons.Default.MoreHoriz),
 }
+
+private enum class MoreDest { Recordings, Vault, Settings }
 
 @Composable
 fun AppScreen(
@@ -92,11 +103,13 @@ fun AppScreen(
 ) {
     val profile by vm.activeProfile.collectAsStateValue()
     val decoy = profile == Profile.DECOY
-    // The decoy is a plain study planner — no recordings tab, no recorder.
-    val tabs = if (decoy) listOf(Tab.Home, Tab.Schedule) else Tab.entries.toList()
+    // The decoy is a plain study planner — no recordings tab, no recorder. Its News tab is the same public news.
+    val tabs = if (decoy) listOf(Tab.Home, Tab.Schedule, Tab.News) else Tab.entries.toList()
 
     var tab by remember { mutableStateOf(Tab.Home) }
     if (tab !in tabs) tab = Tab.Home
+    var moreDest by remember { mutableStateOf<MoreDest?>(null) }
+    BackHandler(enabled = tab == Tab.More && moreDest != null) { moreDest = null }
 
     // The keyboard needs the room while typing a question, so the bar steps aside.
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0 && tab == Tab.Ask
@@ -105,30 +118,9 @@ fun AppScreen(
     OrbTheme(on = tab == Tab.Ask) { Scaffold(
         containerColor = Color.Transparent,
         bottomBar = {
-            if (!typing) GlassBar(Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
-                NavigationBar(
-                    modifier = Modifier.padding(horizontal = 6.dp),
-                    containerColor = Color.Transparent,
-                    windowInsets = WindowInsets(0, 0, 0, 0),
-                ) {
-                    tabs.forEach { t ->
-                        NavigationBarItem(
-                            selected = tab == t,
-                            onClick = { tab = t },
-                            icon = { Icon(t.icon, contentDescription = t.label) },
-                            alwaysShowLabel = false,
-                            label = { Text(t.label, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false) },
-                            colors = NavigationBarItemDefaults.colors(
-                                // No pill: seven tabs leave each one narrower than the indicator, which got clipped.
-                                indicatorColor = Color.Transparent,
-                                selectedIconColor = MaterialTheme.colorScheme.primary,
-                                selectedTextColor = MaterialTheme.colorScheme.primary,
-                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            ),
-                        )
-                    }
-                }
+            if (!typing) BentoNav(tabs, tab) { t ->
+                if (t == Tab.More) moreDest = null
+                tab = t
             }
         },
     ) { inner ->
@@ -138,33 +130,68 @@ fun AppScreen(
                 if (decoy) DecoyHomeScreen(content)
                 else HomeScreen(
                     vm, permissions, onRequestPermissions, onOpenExactAlarmSettings, onRequestBatteryExemption,
-                    onOpenAsk = { tab = Tab.Ask }, modifier = content,
+                    onOpenAsk = { tab = Tab.Ask },
+                    onOpenTodo = { tab = Tab.Todo },
+                    onOpenNews = { tab = Tab.News },
+                    onOpenVault = { moreDest = MoreDest.Vault; tab = Tab.More },
+                    modifier = content,
                 )
             Tab.Schedule -> ScheduleScreen(vm, content)
             Tab.Todo -> TodoScreen(vm, content)
+            Tab.News -> NewsScreen(vm, content)
             Tab.Ask -> AskScreen(vm, permissions.mic, onRequestPermissions, content)
-            Tab.Recordings -> RecordingsScreen(vm, permissions.mic, content)
-            Tab.Vault -> VaultScreen(vm, content)
-            Tab.Settings -> SettingsScreen(vm, content)
+            Tab.More -> MoreScreen(vm, permissions.mic, moreDest, { moreDest = it }, content)
         }
     } }
 }
 
-/** App title for the top of a screen: owl badge plus the stamped wordmark. */
+/** The floating bottom bar: icons only, the current tab sits in a lemon pill. */
 @Composable
-fun SafeHeader() {
-    Row(Modifier.padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        OwlBadge(size = 52.dp)
-        SafeWordmark(tile = 40.dp)
+private fun BentoNav(tabs: List<Tab>, selected: Tab, onSelect: (Tab) -> Unit) {
+    GlassBar(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp)) {
+        Row(
+            Modifier.fillMaxWidth().height(62.dp).padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            tabs.forEach { t ->
+                val on = t == selected
+                Box(
+                    Modifier
+                        .weight(if (on) 1.5f else 1f)
+                        .height(46.dp)
+                        .clip(CircleShape)
+                        .background(if (on) Bento.Lemon else Color.Transparent)
+                        .clickable(role = Role.Tab) { onSelect(t) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(t.icon, contentDescription = t.label, tint = if (on) Bento.Ink else Bento.BarIdle)
+                }
+            }
+        }
     }
 }
 
 @Composable
 fun ScreenTitle(title: String, subtitle: String? = null) {
-    Column(Modifier.padding(top = 8.dp, bottom = 4.dp)) {
-        Text(title, style = MaterialTheme.typography.headlineMedium)
+    Column(Modifier.padding(start = 4.dp, top = 8.dp, bottom = 4.dp)) {
+        Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
         if (subtitle != null) {
             Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+private val TODAY_FORMAT = DateTimeFormatter.ofPattern("EEE d MMM")
+
+/** The big next-class time: `9:00` large with `AM` beside it. */
+@Composable
+private fun BigTime(millis: Long) {
+    val parts = clockText(millis).split(' ', limit = 2)
+    Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(vertical = 2.dp)) {
+        Text(parts[0], fontSize = 60.sp, lineHeight = 60.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-3).sp)
+        if (parts.size > 1) {
+            Text(parts[1], Modifier.padding(start = 6.dp, bottom = 8.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -177,12 +204,21 @@ private fun HomeScreen(
     onOpenExactAlarmSettings: () -> Unit,
     onRequestBatteryExemption: () -> Unit,
     onOpenAsk: () -> Unit,
+    onOpenTodo: () -> Unit,
+    onOpenNews: () -> Unit,
+    onOpenVault: () -> Unit,
     modifier: Modifier,
 ) {
     val armed by vm.armed.collectAsStateValue()
     val status by vm.recorderStatus.collectAsStateValue()
     val slots by vm.slots.collectAsStateValue()
     val skipDates by vm.skipDates.collectAsStateValue()
+    val tasks by vm.todos.collectAsStateValue()
+    val news by vm.news.collectAsStateValue()
+    val vaultItems by vm.vaultItems.collectAsStateValue()
+    val newsTopics by vm.newsTopics.collectAsStateValue()
+    val topStory = remember(news, newsTopics) { briefOf(news, newsTopics).firstOrNull() }
+    val ui by vm.assistant.ui.collectAsStateValue()
     val now by rememberNow()
     val ready = permissions.mic && permissions.notifications
 
@@ -191,116 +227,161 @@ private fun HomeScreen(
     val next = remember(slots, skip, now) { RecordingPlan.nextStart(slots, skip, now) }
     val missed = armed && activeNow != null && !status.recording
 
-    Column(
-        modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        SafeHeader()
+    val today = remember(now) { LocalDate.now() }
+    val dow = today.dayOfWeek.value - 1
+    val classesToday = if (today.toEpochDay() in skip) 0 else slots.count { it.enabled && (it.daysMask shr dow) and 1 == 1 }
+    val dueToday = tasks.count {
+        !isDoneNow(it, today.toEpochDay()) &&
+            if (it.repeating) (it.daysMask shr dow) and 1 == 1 else it.dateEpochDay <= today.toEpochDay()
+    }
+    val open = tasks.count { !isDoneNow(it, today.toEpochDay()) }
 
-        GlassCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                when {
-                    status.recording -> {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            PulsingDot()
-                            Text("Recording now", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                        }
-                        Text(
-                            "${status.label ?: "Class"} · since ${status.since?.let { clockText(it) } ?: "—"}",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+    Column(
+        modifier.verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        BentoHeader("S.A.F.E", today.format(TODAY_FORMAT))
+
+        BentoTile(Modifier.fillMaxWidth(), Bento.Blue) {
+            when {
+                status.recording -> {
+                    TileLabel("Recording now")
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        PulsingDot(Bento.Lemon)
+                        Text("Recording", fontSize = 40.sp, lineHeight = 44.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.5).sp)
                     }
-                    missed -> {
-                        Text("Class in progress", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "${activeNow?.slot?.label?.ifBlank { "Class" }} is on but it isn't recording yet.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Button(onClick = { vm.resumeTimetable() }, enabled = ready) { Text("Start recording") }
-                    }
-                    armed && next != null -> {
-                        Text("Next class", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                        Text(
-                            next.first.label.ifBlank { "Class" },
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(whenText(next.second, now), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    armed -> {
-                        Text("Timetable is on", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                        Text("Add a class in Schedule and it will record automatically.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    else -> {
-                        Text("Timetable is off", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                        Text("Turn it on below to record your classes.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                    Text(status.label ?: "Class", style = MaterialTheme.typography.titleLarge)
+                    TileNote("since ${status.since?.let { clockText(it) } ?: "—"}")
+                }
+                missed -> {
+                    TileLabel("Class in progress")
+                    Text("Not recording", fontSize = 34.sp, lineHeight = 38.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.2).sp)
+                    TileNote("${activeNow?.slot?.label?.ifBlank { "Class" }} is on but it isn't recording yet.")
+                    Button(
+                        onClick = { vm.resumeTimetable() }, enabled = ready,
+                        modifier = Modifier.padding(top = 8.dp),
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = Bento.Lemon, contentColor = Bento.Ink,
+                            disabledContainerColor = Color.White.copy(alpha = 0.2f), disabledContentColor = Color.White.copy(alpha = 0.5f),
+                        ),
+                    ) { Text("Start recording") }
+                }
+                armed && next != null -> {
+                    val until = next.second - now
+                    TileLabel(if (until < 12 * 3_600_000L) "Next class · in ${formatDuration(until)}" else "Next class")
+                    BigTime(next.second)
+                    Text(next.first.label.ifBlank { "Class" }, style = MaterialTheme.typography.titleLarge)
+                    TileNote("${whenText(next.second, now).substringBefore(",")} · until ${minuteToText(next.first.endMinute)}")
+                }
+                armed -> {
+                    TileLabel("Timetable")
+                    Text("Timetable is on", fontSize = 30.sp, lineHeight = 34.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1).sp)
+                    TileNote("Add a class in Schedule and it will record automatically.")
+                }
+                else -> {
+                    TileLabel("Timetable")
+                    Text("Timetable is off", fontSize = 30.sp, lineHeight = 34.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1).sp)
+                    TileNote("Turn it on below to record your classes.")
                 }
             }
         }
 
         if (!ready) {
-            GlassCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Permissions needed", fontWeight = FontWeight.Bold)
-                    if (!permissions.mic) Text("• Microphone")
-                    if (!permissions.notifications) Text("• Notifications")
-                    Button(onClick = onRequestPermissions) { Text("Grant") }
-                }
+            BentoTile(Modifier.fillMaxWidth(), Bento.Coral) {
+                Text("Permissions needed", style = MaterialTheme.typography.titleMedium)
+                if (!permissions.mic) Text("• Microphone")
+                if (!permissions.notifications) Text("• Notifications")
+                Button(onClick = onRequestPermissions, colors = inkButtonColors(), modifier = Modifier.padding(top = 6.dp)) { Text("Grant") }
             }
         }
         if (!permissions.exactAlarm) {
-            GlassCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Exact alarms off", fontWeight = FontWeight.Bold)
-                    Text("Needed to start recordings exactly on time.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    OutlinedButton(onClick = onOpenExactAlarmSettings) { Text("Open settings") }
-                }
+            BentoTile(Modifier.fillMaxWidth(), Bento.Lemon) {
+                Text("Exact alarms off", style = MaterialTheme.typography.titleMedium)
+                TileNote("Needed to start recordings exactly on time.")
+                Button(onClick = onOpenExactAlarmSettings, colors = inkButtonColors(), modifier = Modifier.padding(top = 6.dp)) { Text("Open settings") }
             }
         }
-
         if (!permissions.batteryUnrestricted) {
-            GlassCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Keep recording in the background", fontWeight = FontWeight.Bold)
-                    Text(
-                        "Samsung's battery manager can stop the app overnight, which is the most common reason " +
-                            "a scheduled class doesn't record. Allow it to run unrestricted.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Button(onClick = onRequestBatteryExemption) { Text("Allow") }
-                }
+            BentoTile(Modifier.fillMaxWidth(), Bento.Lemon) {
+                Text("Keep recording in the background", style = MaterialTheme.typography.titleMedium)
+                TileNote(
+                    "Samsung's battery manager can stop the app overnight, which is the most common reason " +
+                        "a scheduled class doesn't record. Allow it to run unrestricted.",
+                )
+                Button(onClick = onRequestBatteryExemption, colors = inkButtonColors(), modifier = Modifier.padding(top = 6.dp)) { Text("Allow") }
             }
         }
 
-        GlassCard(Modifier.fillMaxWidth()) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+        Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            BentoTile(Modifier.weight(1f).fillMaxHeight(), Bento.Lemon) {
+                TileLabel("Timetable")
+                Text(if (armed) "Armed" else "Off", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                TileNote(if (classesToday == 1) "1 class today" else "$classesToday classes today")
+                Box(Modifier.weight(1f))
+                Switch(
+                    checked = armed, enabled = ready, onCheckedChange = { vm.setArmed(it) },
+                    colors = inkSwitchColors(), modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+            val canTest = ready && !status.recording
+            BentoTile(
+                Modifier.weight(1f).fillMaxHeight().dimmed(!canTest), Bento.Coral,
+                onClick = if (canTest) ({ vm.recordTestClip() }) else null,
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Timetable", fontWeight = FontWeight.Bold)
-                    Text(
-                        if (armed) "On — records your classes on schedule" else "Off",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = armed, enabled = ready, onCheckedChange = { vm.setArmed(it) })
+                TileLabel("Quick test")
+                Text("Record 10 sec", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                Box(Modifier.weight(1f))
+                InkDisc(Icons.Default.Mic, Bento.Coral, Modifier.padding(top = 8.dp))
             }
         }
 
-        OutlinedButton(onClick = { vm.recordTestClip() }, enabled = ready && !status.recording) {
-            Text("Record 10-second test")
+        Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            BentoTile(Modifier.weight(1f).fillMaxHeight(), Bento.Mint, onClick = onOpenTodo) {
+                TileLabel("To-do")
+                Text(if (dueToday == 0) "All clear" else "$dueToday due today", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                TileNote("$open open")
+            }
+            BentoTile(Modifier.weight(1f).fillMaxHeight(), Bento.Sky, onClick = onOpenVault) {
+                TileLabel("Vault")
+                Text(
+                    when (vaultItems.size) { 0 -> "Empty"; 1 -> "1 file"; else -> "${vaultItems.size} files" },
+                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold,
+                )
+                TileNote("Encrypted")
+            }
         }
 
-        AssistantCard(vm, onOpenAsk)
+        if (topStory != null) {
+            GlassCard(Modifier.fillMaxWidth(), onClick = onOpenNews) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    TileLabel("Top story")
+                    Text(
+                        topStory.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 3,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                    TileNote(storyMeta(topStory, now))
+                }
+            }
+        }
+
+        BentoTile(Modifier.fillMaxWidth(), Bento.Lilac, onClick = onOpenAsk) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    TileLabel("Assistant")
+                    Text("Ask S.A.F.E", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                    TileNote(assistantStatus(ui.link, ui.config.isSet) + " · tap to ask")
+                }
+                InkDisc(Icons.Default.Mic, Bento.Lilac)
+            }
+        }
     }
 }
 
 @Composable
-internal fun PulsingDot() {
+internal fun PulsingDot(color: Color = MaterialTheme.colorScheme.primary) {
     val transition = rememberInfiniteTransition(label = "pulse")
     val a by transition.animateFloat(
         initialValue = 0.35f,
@@ -308,45 +389,78 @@ internal fun PulsingDot() {
         animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
         label = "pulseAlpha",
     )
-    Box(Modifier.size(12.dp).alpha(a).background(MaterialTheme.colorScheme.primary, CircleShape))
+    Box(Modifier.size(14.dp).alpha(a).background(color, CircleShape))
 }
 
 @Composable
 private fun DecoyHomeScreen(modifier: Modifier) {
     Column(
-        modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier.verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        SafeHeader()
-        GlassCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Welcome back", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                Text(
-                    "Keep your class timetable here and plan your study week. Add your classes in the Schedule tab.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+        BentoHeader("Study planner", LocalDate.now().format(TODAY_FORMAT))
+        BentoTile(Modifier.fillMaxWidth(), Bento.Blue) {
+            Text("Welcome back", fontSize = 30.sp, lineHeight = 34.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1).sp)
+            TileNote("Keep your class timetable here and plan your study week. Add your classes in the Schedule tab.")
         }
     }
 }
 
+/** The tab for everything you don't open every day. */
 @Composable
-private fun AssistantCard(vm: MainViewModel, onOpen: () -> Unit) {
-    val ui by vm.assistant.ui.collectAsStateValue()
-    GlassCard(Modifier.fillMaxWidth(), onClick = onOpen) {
-        Row(
-            Modifier.padding(20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+private fun MoreScreen(vm: MainViewModel, micGranted: Boolean, dest: MoreDest?, onDest: (MoreDest?) -> Unit, modifier: Modifier) {
+    if (dest == null) {
+        val recordings by vm.recordings.collectAsStateValue()
+        val vaultItems by vm.vaultItems.collectAsStateValue()
+        Column(
+            modifier.verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Icon(Icons.Default.SmartToy, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-            Column {
-                Text("AI assistant", fontWeight = FontWeight.Bold)
-                Text(
-                    assistantStatus(ui.link, ui.config.isSet) + " · tap to ask",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            BentoHeader("More")
+            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                BentoTile(Modifier.weight(1f).fillMaxHeight(), Bento.Coral, onClick = { onDest(MoreDest.Recordings) }) {
+                    Icon(Icons.Default.Mic, contentDescription = null)
+                    Box(Modifier.weight(1f).padding(bottom = 18.dp))
+                    Text("Recordings", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                    TileNote(if (recordings.size == 1) "1 clip" else "${recordings.size} clips")
+                }
+                BentoTile(Modifier.weight(1f).fillMaxHeight(), Bento.Sky, onClick = { onDest(MoreDest.Vault) }) {
+                    Icon(Icons.Default.Folder, contentDescription = null)
+                    Box(Modifier.weight(1f).padding(bottom = 18.dp))
+                    Text("Vault", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                    TileNote(if (vaultItems.size == 1) "1 file" else "${vaultItems.size} files")
+                }
+            }
+            BentoTile(Modifier.fillMaxWidth(), Bento.Lemon, onClick = { onDest(MoreDest.Settings) }) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("Settings", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                        TileNote("Quality, cloud backup, security")
+                    }
+                    Icon(Icons.Default.Settings, contentDescription = null)
+                }
+            }
+        }
+    } else {
+        Column(modifier) {
+            Row(
+                Modifier.padding(start = 14.dp, top = 10.dp).clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .clickable(role = Role.Button) { onDest(null) }
+                    .padding(start = 10.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
+                Text("More", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+            }
+            Box(Modifier.weight(1f)) {
+                val inner = Modifier.fillMaxSize()
+                when (dest) {
+                    MoreDest.Recordings -> RecordingsScreen(vm, micGranted, inner)
+                    MoreDest.Vault -> VaultScreen(vm, inner)
+                    MoreDest.Settings -> SettingsScreen(vm, inner)
+                }
             }
         }
     }
@@ -381,6 +495,8 @@ private fun SettingsScreen(vm: MainViewModel, modifier: Modifier) {
             }
         }
 
+        NewsSettings(vm)
+
         CloudSection(vm)
 
         DiagnosticsCard()
@@ -394,6 +510,44 @@ private fun SettingsScreen(vm: MainViewModel, modifier: Modifier) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NewsSettings(vm: MainViewModel) {
+    val topics by vm.newsTopics.collectAsStateValue()
+    val refreshing by vm.newsRefreshing.collectAsStateValue()
+    val updatedAt by vm.newsUpdatedAt.collectAsStateValue()
+    GlassCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("News topics", fontWeight = FontWeight.Bold)
+            Text(
+                "The News tab shows only the topics switched on. Fewer topics means a shorter brief and less data used.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            NewsTopic.entries.forEach { topic ->
+                val on = topic in topics
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.size(12.dp).background(topicColor(topic), CircleShape))
+                    Text(topic.label, Modifier.weight(1f))
+                    // The last topic left on can't be switched off: the tab would have nothing to show.
+                    Switch(checked = on, enabled = !(on && topics.size == 1), onCheckedChange = { vm.setNewsTopic(topic, it) })
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(onClick = { vm.refreshNews(force = true) }, enabled = !refreshing) {
+                    Text(if (refreshing) "Refreshing…" else "Refresh now")
+                }
+                if (updatedAt > 0) {
+                    Text(
+                        "Updated ${agoText(updatedAt)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }

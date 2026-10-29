@@ -15,19 +15,18 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.AlarmOff
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
@@ -49,7 +48,7 @@ import com.studyplanner.app.todo.TodoSchedule
 import java.time.LocalDate
 import java.time.ZoneId
 
-private fun isDoneNow(task: TodoTask, today: Long) =
+internal fun isDoneNow(task: TodoTask, today: Long) =
     if (task.repeating) task.doneOn == today else task.doneOn >= 0
 
 private fun overdue(task: TodoTask, now: Long): Boolean {
@@ -57,6 +56,8 @@ private fun overdue(task: TodoTask, now: Long): Boolean {
     val at = TodoSchedule.occurrenceOn(task, LocalDate.ofEpochDay(task.dateEpochDay)) ?: return false
     return at < now
 }
+
+private enum class TodoFilter(val label: String) { All("All"), Today("Today"), Repeating("Repeating") }
 
 /** When a task is due, for its card: "Weekdays · 9:00 AM" or "Tomorrow · 6:30 PM". */
 private fun whenLine(task: TodoTask, today: LocalDate): String {
@@ -97,57 +98,88 @@ fun TodoScreen(vm: MainViewModel, modifier: Modifier) {
     }
     val open = ordered.count { !isDoneNow(it, today.toEpochDay()) }
 
+    var filter by remember { mutableStateOf(TodoFilter.All) }
+    val dow = today.dayOfWeek.value - 1
+    val shown = remember(ordered, filter, now) {
+        ordered.filter {
+            when (filter) {
+                TodoFilter.All -> true
+                TodoFilter.Today ->
+                    if (it.repeating) (it.daysMask shr dow) and 1 == 1 else it.dateEpochDay <= today.toEpochDay()
+                TodoFilter.Repeating -> it.repeating
+            }
+        }
+    }
+
     Scaffold(
         modifier = modifier,
         containerColor = Color.Transparent,
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = { editing = null; showEditor = true },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-            ) { Icon(Icons.Default.Add, contentDescription = "Add task") }
+            BentoFab(onClick = { editing = null; showEditor = true }, description = "Add task")
         },
     ) { inner ->
         LazyColumn(
             Modifier.padding(inner).fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 88.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item { ScreenTitle("To-do", "$open open · ${tasks.size - open} done") }
+            item { BentoHeader("To-do", "$open open") }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TodoFilter.entries.forEach { f -> Pill(f.label, selected = filter == f, onClick = { filter = f }) }
+                }
+            }
 
             if (tasks.isEmpty()) {
                 item { Text("No tasks yet. Tap + to add one — it can buzz your phone when it's due.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            } else if (shown.isEmpty()) {
+                item { Text("Nothing here.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp)) }
             }
 
-            items(ordered, key = { it.id }) { task ->
+            items(shown, key = { it.id }) { task ->
                 val done = isDoneNow(task, today.toEpochDay())
-                GlassCard(Modifier.fillMaxWidth(), onClick = { editing = task; showEditor = true }) {
-                    Row(Modifier.padding(start = 6.dp, end = 2.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = done, onCheckedChange = { vm.toggleTask(task) })
-                        Column(Modifier.weight(1f).padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                val late = overdue(task, now)
+                val tile: Color? = when {
+                    done -> null
+                    task.repeating -> Bento.Lilac
+                    late || task.dateEpochDay <= today.toEpochDay() -> Bento.Coral
+                    task.dateEpochDay == today.toEpochDay() + 1 -> Bento.Lemon
+                    else -> Bento.Mint
+                }
+                GlassCard(
+                    Modifier.fillMaxWidth(),
+                    onClick = { editing = task; showEditor = true },
+                    container = tile ?: MaterialTheme.colorScheme.surface,
+                ) {
+                    Row(
+                        Modifier.padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BentoCheck(done = done, onClick = { vm.toggleTask(task) })
+                        Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 task.title,
-                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleMedium,
                                 textDecoration = if (done) TextDecoration.LineThrough else null,
-                                color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else LocalContentColor.current,
                             )
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Icon(
                                     if (task.alarm) Icons.Default.Alarm else Icons.Default.AlarmOff,
                                     contentDescription = if (task.alarm) "Alarm on" else "Alarm off",
-                                    tint = if (task.alarm) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(end = 2.dp),
+                                    modifier = Modifier.size(14.dp),
+                                    tint = LocalContentColor.current.copy(alpha = if (done) 0.5f else 0.75f),
                                 )
                                 Text(
                                     whenLine(task, today),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else LocalContentColor.current.copy(alpha = 0.75f),
                                 )
-                                if (overdue(task, now)) GlassChip("OVERDUE")
+                                if (late) GlassChip("OVERDUE", tint = Bento.Ink)
                             }
                         }
                         IconButton(onClick = { vm.deleteTask(task) }) {
-                            Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Icon(Icons.Default.Delete, contentDescription = "Delete", tint = LocalContentColor.current.copy(alpha = 0.6f))
                         }
                     }
                 }

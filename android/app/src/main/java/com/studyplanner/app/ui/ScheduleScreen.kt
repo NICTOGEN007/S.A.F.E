@@ -16,19 +16,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -66,48 +65,65 @@ fun ScheduleScreen(vm: MainViewModel, modifier: Modifier) {
         ).show()
     }
 
+    var selectedDay by remember { mutableStateOf(LocalDate.now().dayOfWeek.value - 1) }
+    val nextSlotId = remember(slots, skip, now) { RecordingPlan.nextStart(slots, skip, now)?.first?.id }
+    val shown = remember(slots, selectedDay) {
+        slots.filter { (it.daysMask shr selectedDay) and 1 == 1 }.sortedBy { it.startMinute }
+    }
+
     Scaffold(
         modifier = modifier,
         containerColor = Color.Transparent,
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = { editing = null; showEditor = true },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-            ) { Icon(Icons.Default.Add, contentDescription = "Add class") }
+            BentoFab(onClick = { editing = null; showEditor = true }, description = "Add class")
         },
     ) { inner ->
         LazyColumn(
             Modifier.padding(inner).fillMaxSize(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 88.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item { ScreenTitle("Schedule", "Classes record automatically while the timetable is on.") }
+            item { BentoHeader("Schedule", if (slots.size == 1) "1 class" else "${slots.size} classes") }
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    DAY_LABELS.forEachIndexed { i, name ->
+                        Pill(name, selected = i == selectedDay, onClick = { selectedDay = i }, modifier = Modifier.weight(1f), hPad = 2.dp)
+                    }
+                }
+            }
             if (slots.isEmpty()) {
                 item { Text("No classes yet. Tap + to add one.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            } else if (shown.isEmpty()) {
+                item {
+                    Text(
+                        "No classes on ${DAY_LABELS[selectedDay]}. Tap + to add one.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
             }
-            items(slots, key = { it.id }) { slot ->
-                GlassCard(Modifier.fillMaxWidth()) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            itemsIndexed(shown, key = { _, it -> it.id }) { index, slot ->
+                val live = slot.id == activeSlotId
+                val color = if (live || slot.id == nextSlotId) Bento.Blue else Bento.Cycle[index % Bento.Cycle.size]
+                BentoTile(Modifier.fillMaxWidth().dimmed(!slot.enabled), color, onClick = { editing = slot; showEditor = true }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(slot.label.ifBlank { "Class" }, fontWeight = FontWeight.Bold)
-                                if (slot.id == activeSlotId) GlassChip("NOW", tint = MaterialTheme.colorScheme.primary)
+                                TileLabel("${minuteToText(slot.startMinute)} – ${minuteToText(slot.endMinute)}")
+                                if (live) GlassChip("NOW", tint = Bento.Lemon)
+                                else if (slot.id == nextSlotId) GlassChip("NEXT", tint = Bento.Lemon)
                             }
-                            Text("${minuteToText(slot.startMinute)} – ${minuteToText(slot.endMinute)}")
-                            Text(
-                                daysText(slot.daysMask),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            Text(slot.label.ifBlank { "Class" }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                            TileNote(daysText(slot.daysMask))
                         }
-                        Switch(checked = slot.enabled, onCheckedChange = { vm.saveSlot(slot.copy(enabled = it)) })
-                        IconButton(onClick = { editing = slot; showEditor = true }) {
-                            Icon(Icons.Default.Edit, contentDescription = "Edit")
-                        }
+                        Switch(
+                            checked = slot.enabled,
+                            onCheckedChange = { vm.saveSlot(slot.copy(enabled = it)) },
+                            colors = if (color == Bento.Blue) SwitchDefaults.colors(
+                                checkedThumbColor = Bento.Blue, checkedTrackColor = Color.White, checkedBorderColor = Color.White,
+                                uncheckedThumbColor = Color.White, uncheckedTrackColor = Color.Transparent, uncheckedBorderColor = Color.White,
+                            ) else inkSwitchColors(),
+                        )
                         IconButton(onClick = { vm.deleteSlot(slot) }) {
                             Icon(Icons.Default.Delete, contentDescription = "Delete")
                         }
@@ -117,12 +133,12 @@ fun ScheduleScreen(vm: MainViewModel, modifier: Modifier) {
 
             item {
                 Row(
-                    Modifier.fillMaxWidth().padding(top = 12.dp),
+                    Modifier.fillMaxWidth().padding(start = 4.dp, top = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("Skip dates", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("Skip dates", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
                         Text(
                             "No recording on these days",
                             style = MaterialTheme.typography.bodySmall,
@@ -138,6 +154,7 @@ fun ScheduleScreen(vm: MainViewModel, modifier: Modifier) {
                         "None — recording follows your class days.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp),
                     )
                 }
             }

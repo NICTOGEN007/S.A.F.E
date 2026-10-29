@@ -12,9 +12,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 // Same names and shapes as the Material buttons, so screens only need to import these (same package)
-// instead of androidx.compose.material3.*, and every button gets the printed look.
+// instead of androidx.compose.material3.*, and every button gets the bento look.
 
-private val ButtonShape = RoundedCornerShape(12.dp)
+private val ButtonShape = RoundedCornerShape(16.dp)
 
 @Composable
 fun Button(
@@ -25,14 +25,12 @@ fun Button(
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
     content: @Composable RowScope.() -> Unit,
 ) {
-    val line = if (enabled) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant
     androidx.compose.material3.Button(
         onClick = onClick,
-        modifier = if (enabled) modifier.inkShadow(ButtonShape, 3.dp, inkShadowColor()) else modifier,
+        modifier = modifier,
         enabled = enabled,
         shape = ButtonShape,
         colors = colors,
-        border = BorderStroke(2.dp, line),
         contentPadding = contentPadding,
         content = content,
     )
@@ -53,7 +51,7 @@ fun OutlinedButton(
         enabled = enabled,
         shape = ButtonShape,
         colors = ButtonDefaults.outlinedButtonColors(contentColor = scheme.onSurface),
-        border = BorderStroke(2.dp, if (enabled) scheme.outline else scheme.outlineVariant),
+        border = BorderStroke(1.5.dp, if (enabled) scheme.outline else scheme.outlineVariant),
         contentPadding = contentPadding,
         content = content,
     )

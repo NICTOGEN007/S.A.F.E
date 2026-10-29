@@ -96,3 +96,15 @@ fun formatSize(bytes: Long): String {
         else -> "%.0f KB".format(bytes / 1024.0)
     }
 }
+
+/** "just now", "12 min ago", "3 h ago", "Yesterday", "4 days ago". */
+fun agoText(then: Long, now: Long = System.currentTimeMillis()): String {
+    val min = ((now - then) / 60_000).coerceAtLeast(0)
+    return when {
+        min < 1 -> "just now"
+        min < 60 -> "$min min ago"
+        min < 24 * 60 -> "${min / 60} h ago"
+        min < 48 * 60 -> "Yesterday"
+        else -> "${min / (24 * 60)} days ago"
+    }
+}
