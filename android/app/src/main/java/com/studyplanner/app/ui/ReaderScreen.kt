@@ -30,6 +30,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,7 +66,9 @@ fun ReaderScreen(item: NewsItem, now: Long, onBack: () -> Unit, modifier: Modifi
         value = ReaderState.Loading
         value = ReaderState.Done(ArticleRepository.load(item.link))
     }
-    BackHandler(onBack = onBack)
+    // The site's own page, shown in the app, for stories the text reader can't handle.
+    var fullPage by remember { mutableStateOf(false) }
+    BackHandler(enabled = !fullPage, onBack = onBack)
 
     fun openInBrowser() {
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.link))) }
@@ -85,6 +88,11 @@ fun ReaderScreen(item: NewsItem, now: Long, onBack: () -> Unit, modifier: Modifi
             IconButton(onClick = ::openInBrowser) { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open in browser") }
         }
 
+        if (fullPage) {
+            PageView(item.link, onClose = { fullPage = false }, modifier = Modifier.weight(1f))
+            return@Column
+        }
+
         when (val s = state) {
             ReaderState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -96,10 +104,13 @@ fun ReaderScreen(item: NewsItem, now: Long, onBack: () -> Unit, modifier: Modifi
                 is ArticleResult.Loaded -> ArticleBody(item, r.article, now)
                 ArticleResult.Unreadable -> Fallback(
                     item,
-                    title = "This story can't be shown here",
-                    note = "The site hides it behind a paywall or builds the page with scripts, so there is no text to pull out.",
-                    actionLabel = "Open in browser",
-                    onAction = ::openInBrowser,
+                    title = "This story can't be shown as text",
+                    note = "The site hides it behind a paywall, builds the page with scripts, or won't send it to the app. " +
+                        "Loading the page here runs the site's own scripts.",
+                    actionLabel = "Load the page here",
+                    onAction = { fullPage = true },
+                    secondLabel = "Open in browser",
+                    onSecond = ::openInBrowser,
                 )
                 ArticleResult.Offline -> Fallback(
                     item,

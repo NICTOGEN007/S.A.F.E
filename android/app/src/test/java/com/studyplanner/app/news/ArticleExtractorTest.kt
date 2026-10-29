@@ -113,6 +113,50 @@ class ArticleExtractorTest {
         assertNull(ArticleExtractor.extract(""))
     }
 
+    // --- pages that hide the text behind scripts or misleading class names ---
+
+    @Test fun aWrapperNamedPaywallIsKeptBecauseItHoldsTheStory() {
+        val html = page("""<div class="article-paywall-wrapper">${para()}${para()}${para()}</div>
+            <div class="share-bar"><p>${sentence}share</p></div>""")
+        val a = ArticleExtractor.extract(html)!!
+        assertEquals(3, a.blocks.size)
+        assertTrue(a.blocks.none { it.text.endsWith("share") })
+    }
+
+    private fun ld(body: String) = """<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"NewsArticle","headline":"H","articleBody":"$body"}]}</script>"""
+    private val scriptsOnly = """<div id="root"></div><script>render()</script>"""
+
+    @Test fun structuredArticleBodyFillsInWhenThePageHasNoText() {
+        val body = (1..4).joinToString("\\n\\n") { "Paragraph $it. ${sentence.repeat(2).trim()}" }
+        val a = ArticleExtractor.extract(page(scriptsOnly, ld(body)))!!
+        assertEquals(4, a.blocks.size)
+        assertTrue(a.blocks.first().text.startsWith("Paragraph 1."))
+    }
+
+    @Test fun aStructuredBodyWithNoLineBreaksIsCutIntoParagraphs() {
+        val body = (1..9).joinToString(" ") { "Sentence number $it says that the talks went on for hours." }
+        val a = ArticleExtractor.extract(page(scriptsOnly, ld(body.repeat(2))))!!
+        assertTrue(a.blocks.size >= 3)
+        assertTrue(a.blocks.all { it.text.length < 400 })
+    }
+
+    @Test fun theLongerOfMarkupAndStructuredBodyWins() {
+        val teaser = "<article>${para(2)}</article>"
+        val full = (1..6).joinToString("\\n") { "Full paragraph $it. ${sentence.repeat(3).trim()}" }
+        assertTrue(ArticleExtractor.extract(page(teaser, ld(full)))!!.wordCount > 200)
+        // When the markup already has the story, the page's own text is used.
+        val markup = "<article>${para()}${para()}${para()}</article>"
+        val a = ArticleExtractor.extract(page(markup, ld("Short summary. ".repeat(20))))!!
+        assertTrue(a.blocks.none { it.text.startsWith("Short summary") })
+    }
+
+    @Test fun findsTheAmpCopyAndResolvesItAgainstThePage() {
+        val html = page("", """<link rel="amphtml" href="/amp/story.html">""")
+        assertEquals("https://example.com/amp/story.html", ArticleExtractor.ampLink(html, "https://example.com/story"))
+        assertNull(ArticleExtractor.ampLink(page("", """<link rel="amphtml" href="http://example.com/amp">"""), "https://example.com/story"))
+        assertNull(ArticleExtractor.ampLink(page(""), "https://example.com/story"))
+    }
+
     @Test fun readingTimeIsAtLeastOneMinute() {
         val a = ArticleExtractor.extract(page("<article>${para()}${para(4)}</article>"))!!
         assertTrue(a.wordCount > 60)
@@ -149,6 +193,23 @@ class ArticleExtractorTest {
     @Test fun aSiteThatRefusesIsUnreadableNotOffline() = runBlocking {
         assertEquals(ArticleResult.Unreadable, ArticleRepository.load("https://example.com/403") { throw SiteRefused(403) })
         assertEquals(ArticleResult.Offline, ArticleRepository.load("https://example.com/500") { throw java.io.IOException("HTTP 503") })
+    }
+
+    @Test fun aScriptPageFallsBackToItsAmpCopyOnTheSameSite() = runBlocking {
+        val shell = page("""<div id="root"></div>""", """<link rel="amphtml" href="https://example.com/amp/s">""")
+        val fetched = mutableListOf<String>()
+        val r = ArticleRepository.load("https://example.com/s") { fetched += it; if (it.contains("/amp/")) goodPage else shell }
+        assertTrue(r is ArticleResult.Loaded)
+        assertEquals(listOf("https://example.com/s", "https://example.com/amp/s"), fetched)
+    }
+
+    @Test fun anAmpCopyOnAnotherSiteIsNotFetched() = runBlocking {
+        val shell = page("""<div id="root"></div>""", """<link rel="amphtml" href="https://cdn.other.net/amp/s">""")
+        val fetched = mutableListOf<String>()
+        val r = ArticleRepository.load("https://example.com/s2") { fetched += it; shell }
+        assertEquals(ArticleResult.Unreadable, r)
+        assertEquals(1, fetched.size)
+        assertTrue(ArticleRepository.sameSite("https://www.example.com/a", "https://example.com/b"))
     }
 
     @Test fun networkFailureIsOfflineAndEmptyPageIsUnreadable() = runBlocking {

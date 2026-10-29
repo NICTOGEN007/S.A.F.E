@@ -3,6 +3,7 @@ package com.studyplanner.app.news
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -60,9 +61,29 @@ object ArticleRepository {
             return ArticleResult.Offline
         }
         val article = withContext(Dispatchers.Default) { ArticleExtractor.extract(html, link) }
+            ?: ampArticle(html, link, get)
             ?: return ArticleResult.Unreadable
         synchronized(cache) { cache[link] = article }
         return ArticleResult.Loaded(article)
+    }
+
+    /** A page built by scripts often has a plain AMP copy on the same site; try that before giving up. */
+    private suspend fun ampArticle(html: String, link: String, get: suspend (String) -> String): Article? {
+        val amp = ArticleExtractor.ampLink(html, link)?.takeIf { sameSite(link, it) && it != link } ?: return null
+        val ampHtml = try {
+            get(amp)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return null
+        }
+        return withContext(Dispatchers.Default) { ArticleExtractor.extract(ampHtml, amp) }
+    }
+
+    /** Same host, ignoring a leading "www.": the AMP copy must come from the outlet itself, not a third party. */
+    internal fun sameSite(a: String, b: String): Boolean {
+        fun host(u: String) = u.toHttpUrlOrNull()?.host?.removePrefix("www.")
+        return host(a) != null && host(a) == host(b)
     }
 
     private suspend fun download(link: String): String = withContext(Dispatchers.IO) {

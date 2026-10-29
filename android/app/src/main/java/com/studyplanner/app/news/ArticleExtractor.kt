@@ -1,5 +1,8 @@
 package com.studyplanner.app.news
 
+import org.json.JSONArray
+import org.json.JSONObject
+import org.json.JSONTokener
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
@@ -33,11 +36,19 @@ object ArticleExtractor {
     private const val MIN_PARAGRAPH_CHARS = 25
     private const val MAX_BLOCKS = 400
 
+    /** Things that are never article text, whatever they are called. */
     private val NOISE = "script,style,noscript,template,iframe,svg,form,button,nav,aside,footer,header,figure,figcaption," +
-        "[role=navigation],[role=complementary],[role=banner],[aria-hidden=true],[hidden]," +
+        "[role=navigation],[role=complementary],[role=banner],[aria-hidden=true],[hidden]"
+
+    /**
+     * Things that look like widgets by their class or id. A guess from a name can be wrong (CNBC and Wired put
+     * "paywall" in the class of the whole story), so one that holds most of the page's text is kept: it is a wrapper.
+     */
+    private val WIDGETS =
         "[class*=comment],[class*=related],[class*=newsletter],[class*=share],[class*=social],[class*=promo]," +
-        "[class*=advert],[class*=-ad-],[class*=sponsor],[class*=subscribe],[class*=paywall],[class*=recommend]," +
-        "[id*=comment],[id*=related],[id*=newsletter],[id*=share],[id*=advert]"
+            "[class*=advert],[class*=-ad-],[class*=sponsor],[class*=subscribe],[class*=paywall],[class*=recommend]," +
+            "[id*=comment],[id*=related],[id*=newsletter],[id*=share],[id*=advert]"
+    private const val WRAPPER_SHARE = 0.4
 
     private val BOILERPLATE = Regex(
         "^(advertisement|ad|sponsored|share|share this|share this article|follow us|read more|read also|also read|" +
@@ -46,6 +57,7 @@ object ArticleExtractor {
         RegexOption.IGNORE_CASE,
     )
     private val SPACES = Regex("\\s+")
+    private val SENTENCE_END = Regex("(?<=[.!?\u201d\"])\\s+(?=[A-Z\u201c\"])")
     private val DATE_ONWARDS = Regex("""\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? \d{1,2},? \d{4}.*""", RegexOption.IGNORE_CASE)
     private val BY_PREFIX = Regex("^by\\s+", RegexOption.IGNORE_CASE)
 
@@ -61,12 +73,63 @@ object ArticleExtractor {
         val doc = runCatching { Jsoup.parse(html, baseUrl) }.getOrNull() ?: return null
         val title = titleOf(doc)
         val byline = bylineOf(doc)
+        // Read the structured copy before the scripts that hold it are stripped.
+        val structured = structuredBody(doc)?.let { Article(title, byline, it) }?.takeIf { it.wordCount >= MIN_WORDS }
+        val fromPage = fromMarkup(doc, title)?.let { Article(title, byline, it) }
+
+        // A page built by scripts has little or no text in its markup but often carries the whole story as data; a
+        // paywalled page shows the markup's teaser. Take whichever has clearly more.
+        return when {
+            fromPage == null -> structured
+            structured != null && structured.wordCount > fromPage.wordCount * 3 / 2 -> structured
+            else -> fromPage
+        }
+    }
+
+    /** The address of the page's AMP copy, which is plain server-built HTML even when the main page is not. */
+    fun ampLink(html: String, baseUrl: String): String? {
+        val doc = runCatching { Jsoup.parse(html, baseUrl) }.getOrNull() ?: return null
+        val link = doc.selectFirst("link[rel=amphtml]")?.absUrl("href").orEmpty()
+        return link.takeIf { it.startsWith("https://") }
+    }
+
+    private fun fromMarkup(doc: Document, title: String): List<ArticleBlock>? {
         doc.select(NOISE).remove()
+        val total = textLength(doc.body())
+        val widgets = doc.select(WIDGETS).filter { total == 0 || textLength(it) < total * WRAPPER_SHARE }
+        widgets.forEach { it.remove() }
 
         val root = bestContainer(doc) ?: return null
         val blocks = blocksOf(root, title)
-        if (blocks.sumOf { b -> b.text.split(' ').count { it.isNotEmpty() } } < MIN_WORDS) return null
-        return Article(title, byline, blocks)
+        return blocks.takeIf { wordsIn(it) >= MIN_WORDS }
+    }
+
+    private fun wordsIn(blocks: List<ArticleBlock>) = blocks.sumOf { b -> b.text.split(' ').count { it.isNotEmpty() } }
+
+    /** The `articleBody` that most news sites publish as schema.org JSON-LD for search engines, as paragraphs. */
+    private fun structuredBody(doc: Document): List<ArticleBlock>? {
+        for (script in doc.select("script[type=application/ld+json]")) {
+            val body = runCatching { findBody(JSONTokener(script.data()).nextValue()) }.getOrNull() ?: continue
+            val paragraphs = paragraphsOf(body)
+            if (paragraphs.isNotEmpty()) return paragraphs.map { ArticleBlock.Paragraph(it) }
+        }
+        return null
+    }
+
+    private fun findBody(node: Any?): String? = when (node) {
+        is JSONObject -> node.optString("articleBody").takeIf { it.length > 200 }
+            ?: node.keys().asSequence().firstNotNullOfOrNull { findBody(node.opt(it)) }
+        is JSONArray -> (0 until node.length()).firstNotNullOfOrNull { findBody(node.opt(it)) }
+        else -> null
+    }
+
+    /** Splits on line breaks; a body that arrives as one block is cut into paragraphs of about three sentences. */
+    private fun paragraphsOf(body: String): List<String> {
+        val text = Jsoup.parse(body).wholeText()
+        val lines = text.split('\n').map(::clean).filter { it.length >= MIN_PARAGRAPH_CHARS }
+        if (lines.size > 1) return lines.distinct()
+        val sentences = clean(text).split(SENTENCE_END).filter { it.isNotBlank() }
+        return sentences.chunked(3).map { it.joinToString(" ") }.filter { it.length >= MIN_PARAGRAPH_CHARS }
     }
 
     private fun titleOf(doc: Document): String {

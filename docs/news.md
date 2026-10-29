@@ -12,9 +12,10 @@ entirely on the phone: no server and no account. The code is in `android/app/src
 | `NewsRepository.kt` | Fetch, rank, save to the database; both profiles get the same rows |
 | `NewsWorker.kt` | Refreshes every 3 hours when online and the battery is not low |
 | `NewsPrefs.kt` | Which topics are switched on (Settings, under More) |
-| `ArticleExtractor.kt` | Pulls the readable text out of a story's web page |
+| `ArticleExtractor.kt` | Pulls the readable text out of a story's web page, or its published `articleBody` |
 | `ArticleRepository.kt` | Downloads a story's page and keeps the last 20 opened |
 | `ui/ReaderScreen.kt` | The in-app reader |
+| `ui/PageView.kt` | The web view behind "Load the page here" |
 
 ## Reading a story in the app
 
@@ -22,9 +23,20 @@ Tapping a story opens it in the in-app reader: the headline, the outlet, reading
 ads, menus or tracking scripts. Back returns to the list; the arrow at the top right opens the original page in the
 browser. The reader keeps headings, paragraphs, quotes and bullets. It does not show photos or video.
 
-Some stories can't be read this way: paywalled pages, pages built by JavaScript, sites that refuse the request, and
-Google News links (which are redirects). The reader says so and offers "Open in browser". A dropped connection shows
-"Couldn't load the story" with a Try again button.
+When a page keeps its text out of the markup (the site builds it with JavaScript), the reader tries, in order: the
+article text the site publishes for search engines (schema.org `articleBody`), then the site's AMP copy if it is on
+the same host. Whichever of the page's own text and the published text is clearly longer is shown.
+
+Some stories still can't be read as text: paywalled pages, sites that refuse the request, Google News links (which
+are redirects) and video pages with no article. The reader then offers two buttons:
+
+- **Load the page here** shows the site's real page inside the app, scripts and all, so it works for any page. It is
+  a locked-down web view: HTTPS only, no file access, no third-party cookies, and cookies and cache are cleared when
+  you leave. Because the site's own scripts run, the site and its advertisers can see you as they would in a browser.
+  It only starts when you tap the button, one story at a time. Back goes through the page's history, then returns.
+- **Open in browser** hands the link to the phone's browser.
+
+A dropped connection shows "Couldn't load the story" with a Try again button.
 
 ## How a story is chosen
 
