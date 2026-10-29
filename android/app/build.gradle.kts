@@ -13,12 +13,15 @@ android {
         applicationId = "com.studyplanner.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1"
     }
 
     buildTypes {
         release {
+            // Signed with Gradle's own debug key, the same one the installed 0.1.0 APK was signed with,
+            // so it installs over it as an update. Use a private key before publishing the app anywhere.
+            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

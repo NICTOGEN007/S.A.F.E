@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=S.A.F.E Assistant
+Comment=Start the AI backend for the phone app
+Exec=/home/secure/Documents/projects/S.A.F.E-mobile/launcher/run-in-terminal.sh
+Icon=/home/secure/Documents/projects/S.A.F.E-mobile/launcher/safe-assistant.svg
+Terminal=false
+Categories=Utility;

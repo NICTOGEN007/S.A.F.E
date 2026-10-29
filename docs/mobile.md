@@ -149,3 +149,16 @@ adb reverse tcp:8765 tcp:8765
 | *The secure connection failed* | Caddy hasn't got a certificate yet: check `journalctl -u caddy`, and that port 80 reaches the PC. |
 | *…assistant isn't there. The address should end in /ws* | Use `wss://name.duckdns.org/ws`, or just the bare name. |
 | Thinking… for a long time | The model is loading, or is running on the CPU. See [local-llm.md](local-llm.md) and set `OLLAMA_KEEP_ALIVE=-1`. |
+
+## One-click start
+
+`launcher/` starts Ollama, the server and (when set up) Caddy, then prints the
+pairing details. Close its window to stop everything it started.
+
+```bash
+launcher/setup-tailscale.sh                                        # one time: Tailscale (free, private to your devices)
+launcher/setup-cloudflare.sh                                       # one time: Cloudflare Tunnel (no port forwarding)
+launcher/setup-remote.sh                                           # or: DuckDNS + Caddy (needs ports 80/443 open)
+cp launcher/safe-assistant.desktop ~/.local/share/applications/   # app-menu entry
+launcher/build-appimage.sh /path/to/appimagetool                  # optional AppImage
+```

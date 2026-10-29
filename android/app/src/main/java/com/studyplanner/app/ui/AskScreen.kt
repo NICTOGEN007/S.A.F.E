@@ -301,6 +301,34 @@ fun AskScreen(vm: MainViewModel, micAllowed: Boolean, onRequestMic: () -> Unit, 
     }
 
     if (showServer) ServerDialog(vm, onDismiss = { showServer = false })
+    PairingDialog(vm)
+}
+
+/** Shown after scanning the PC's pairing QR code: nothing is saved until the person agrees. */
+@Composable
+private fun PairingDialog(vm: MainViewModel) {
+    val pairing by vm.pairing.collectAsStateValue()
+    val scanned = pairing ?: return
+    var error by remember(scanned) { mutableStateOf<String?>(null) }
+    val host = scanned.address.substringAfter("://").substringBefore('/')
+    AlertDialog(
+        onDismissRequest = vm::dismissPairing,
+        title = { Text("Pair with this server?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(host, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "This will use it for your questions and replace any server you set up before. " +
+                        "Only continue if you scanned the code on your own PC.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            }
+        },
+        confirmButton = { Button(onClick = { error = vm.acceptPairing() }) { Text("Pair") } },
+        dismissButton = { TextButton(onClick = vm::dismissPairing) { Text("Cancel") } },
+    )
 }
 
 internal fun assistantStatus(link: Link, configured: Boolean): String = when {

@@ -108,6 +108,9 @@ fun AppScreen(
 
     var tab by remember { mutableStateOf(Tab.Home) }
     if (tab !in tabs) tab = Tab.Home
+    // A scanned pairing code is confirmed on the Ask tab, so go there once the real profile is open.
+    val pairing by vm.pairing.collectAsStateValue()
+    LaunchedEffect(pairing, decoy) { if (pairing != null && !decoy) tab = Tab.Ask }
     var moreDest by remember { mutableStateOf<MoreDest?>(null) }
     BackHandler(enabled = tab == Tab.More && moreDest != null) { moreDest = null }
 

@@ -9,6 +9,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.studyplanner.app.ai.AssistantController
+import com.studyplanner.app.ai.Pairing
+import com.studyplanner.app.ai.PairingLink
 import com.studyplanner.app.cloud.CloudBackend
 import com.studyplanner.app.cloud.CloudConfig
 import com.studyplanner.app.cloud.CloudConfigStore
@@ -45,6 +47,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -166,7 +169,30 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         onResult(result)
     }
 
+    // --- pairing (QR code from the PC) ---
+
+    private val _pairing = MutableStateFlow<Pairing?>(null)
+    /** A scanned server waiting for the person to confirm. Held in memory only, and dropped when the app locks. */
+    val pairing: StateFlow<Pairing?> = _pairing.asStateFlow()
+
+    fun offerPairing(link: String) {
+        PairingLink.parse(link)?.let { _pairing.value = it }
+    }
+
+    fun dismissPairing() {
+        _pairing.value = null
+    }
+
+    /** Saves the scanned server. Returns what is wrong with it, or null when it was accepted. */
+    fun acceptPairing(): String? {
+        val p = _pairing.value ?: return null
+        val error = assistant.saveServer(p.address, p.token, assistant.ui.value.config.speakReplies)
+        if (error == null) _pairing.value = null
+        return error
+    }
+
     fun lock() {
+        _pairing.value = null
         stopPlayback()
         Vault.lock()
     }

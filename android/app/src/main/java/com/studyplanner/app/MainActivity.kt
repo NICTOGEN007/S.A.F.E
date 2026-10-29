@@ -40,6 +40,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         refreshPermissions()
+        if (savedInstanceState == null) offerPairing(intent)
         setContent {
             GlassTheme {
                 RootScreen(
@@ -51,6 +52,18 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        offerPairing(intent)
+    }
+
+    /** A pairing QR code was scanned: hold it until the real profile is open and the person confirms. */
+    private fun offerPairing(intent: Intent?) {
+        val link = intent?.dataString ?: return
+        vm.offerPairing(link)
+        setIntent(Intent()) // keep the token out of the activity's intent
     }
 
     override fun onStart() {
