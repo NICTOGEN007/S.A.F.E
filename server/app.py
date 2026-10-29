@@ -5,7 +5,10 @@ Protocol (one WebSocket per device, ``Authorization: Bearer <ASSISTANT_TOKEN>``)
 Client -> server
   binary frame                         a WAV recording of one utterance (or,
                                        inside audio_start/audio_end, a chunk)
-  {"type": "text", "text": "..."}      a typed request (for testing without a mic)
+  {"type": "text", "text": "...", "speak": true}
+                                       a typed request. "speak": false asks for
+                                       the answer as text only, with no audio
+                                       (the phone's chat does this; default true)
   {"type": "audio_start", "sample_rate": 16000}
                                        the user started talking: binary frames
                                        that follow are raw 16-bit mono PCM
@@ -54,11 +57,13 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect, status
 from core import timing
 from core.config import load_config
 from server.agent import Agent
+from server.auth_guard import AuthGuard, client_address
 from server.assistant_tools import SEARCH_INSTRUCTIONS, SPENDING_INSTRUCTIONS, build_search_tool, build_spending_tool
 from server.budget import Budget
 from server.components import BUILTIN_SEARCH, Components, build_components
 from server.devices import Device, DeviceHub
 from server.memory.store import MemoryStore
+from server.providers.tts.none import NoTTS
 from server.reminders import ReminderScheduler
 from server.settings import ServerSettings, build_budget, build_memory
 from server.speech_stream import ReplySpeaker, pcm_to_wav
@@ -96,6 +101,7 @@ def create_app(
     memory: MemoryStore | None = None,
     run_scheduler: bool = True,
     budget: Budget | None = None,
+    auth_guard: AuthGuard | None = None,
 ) -> FastAPI:
     """Build the server from secure.config, or from the given pieces (tests)."""
     # SECURE_LOG_LEVEL=DEBUG (./start.sh --debug) shows each request and step.
@@ -112,6 +118,8 @@ def create_app(
     memory = memory or build_memory(settings)
     budget = budget if budget is not None else build_budget(settings, components.notifier)
     stt, tts = components.stt, components.tts
+    silent = NoTTS()  # for typed requests that asked for no audio
+    guard = auth_guard or AuthGuard()
     stt_name, tts_name = components.names.get("stt", "?"), components.names.get("tts", "?")
     agent = build_agent(components, settings, memory, budget)
     hub = DeviceHub()
@@ -130,7 +138,8 @@ def create_app(
                 await task
         await http.aclose()
 
-    app = FastAPI(title="S.E.C.U.R.E assistant", lifespan=lifespan)
+    # The server is reachable from the internet (Funnel), so it doesn't publish its API description.
+    app = FastAPI(title="S.E.C.U.R.E assistant", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.memory, app.state.hub, app.state.scheduler = memory, hub, scheduler
     app.state.budget, app.state.agent = budget, agent
 
@@ -146,10 +155,10 @@ def create_app(
         except Exception:
             log.exception("Could not record spending")
 
-    async def send_reply(device: Device, text: str) -> None:
+    async def send_reply(device: Device, text: str, voice=tts) -> None:
         started = time.monotonic()
         try:
-            audio = await tts.synthesize(text)
+            audio = await voice.synthesize(text)
         except Exception:
             log.exception("Text-to-speech failed")
             audio = None
@@ -159,19 +168,21 @@ def create_app(
             await record("tts", tts_name, text)
         await device.send_spoken("reply", text, audio)
 
-    async def answer(device: Device, text: str) -> None:
+    async def answer(device: Device, text: str, speak: bool = True) -> None:
         """Run the agent and speak its answer: sentence by sentence as it's
-        written when streaming is on, otherwise all at once."""
+        written when streaming is on, otherwise all at once. With speak=False
+        the answer is sent as text only."""
+        voice = tts if speak else silent
         log.debug("Asking the AI: %r", text)
         timing.mark("server", "asking the AI", "ask")
         if not settings.stream_replies:
             answer_text = await agent.reply(text)
             timing.mark("server", "AI finished writing", "ai_done")
-            await send_reply(device, answer_text)
+            await send_reply(device, answer_text, voice)
             timing.mark("server", "reply sent", "end")
             timing_summary()
             return
-        speaker = ReplySpeaker(device, tts, on_synthesized=lambda sentence: record("tts", tts_name, sentence))
+        speaker = ReplySpeaker(device, voice, on_synthesized=lambda sentence: record("tts", tts_name, sentence))
         started = time.monotonic()
         try:
             answer_text = await agent.reply(text, on_text=speaker.feed)
@@ -286,7 +297,7 @@ def create_app(
                 log.exception("Could not record spending")
         await respond(device, text)
 
-    async def handle_text(device: Device, text: str) -> None:
+    async def handle_text(device: Device, text: str, speak: bool = True) -> None:
         timing.begin("server", "text request")
         timing.mark("server", f"question: {text!r}", "heard")
         if not text:
@@ -294,7 +305,7 @@ def create_app(
             return
         if await refuse_if_over_budget(device):
             return
-        await answer(device, text)
+        await answer(device, text, speak)
 
     async def run_request(device: Device, request) -> None:
         try:
@@ -309,11 +320,17 @@ def create_app(
 
     @app.websocket("/ws")
     async def ws_endpoint(websocket: WebSocket) -> None:
+        client = client_address(websocket)
+        if guard.blocked(client):
+            log.warning("Turned away %s: too many wrong tokens", client)
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+            return
         if not _authorized(websocket, settings.assistant_token):
-            client = websocket.client.host if websocket.client else "unknown"
+            guard.record_failure(client)
             log.warning("Rejected unauthorized connection from %s", client)
             await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
             return
+        guard.record_success(client)
 
         await websocket.accept()
         device = Device(websocket)
@@ -385,7 +402,8 @@ def create_app(
                         await stop_current()
                     stream, discarding = None, False
                 elif kind == "text":
-                    await start(handle_text(device, str(message.get("text", "")).strip()))
+                    speak = message.get("speak", True) is not False
+                    await start(handle_text(device, str(message.get("text", "")).strip(), speak))
                 elif kind == "cancel":
                     stream = None
                     await stop_current()

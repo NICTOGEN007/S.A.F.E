@@ -1,6 +1,12 @@
 # Caddy terminates TLS (automatic Let's Encrypt certificate) and forwards to
 # the server on localhost. WebSockets are proxied automatically.
-# Replace the domain with one whose DNS A record points at your VPS.
-assistant.example.com {
+#
+# Replace the name with yours. For the phone app on a home PC this is your
+# DuckDNS name; your router must forward ports 80 and 443 to this machine
+# (80 is only used to get and renew the certificate). See docs/mobile.md.
+#
+# Caddy also sets X-Forwarded-For to the real visitor's address, which the
+# server uses to lock out anyone guessing the token.
+yourname.duckdns.org {
 	reverse_proxy 127.0.0.1:8765
 }

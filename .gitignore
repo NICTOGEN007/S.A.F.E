@@ -8,4 +8,4 @@ __pycache__/
 reply.wav
 .pytest_cache/
 # Assistant memory (personal data)
-data/
+/data/
