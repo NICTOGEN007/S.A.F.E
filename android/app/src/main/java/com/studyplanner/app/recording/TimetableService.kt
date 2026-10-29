@@ -60,6 +60,16 @@ class TimetableService : LifecycleService() {
     private var holdUntil = 0L
     private var lastNoteAt = 0L
 
+    /** When the recording state next changes (null: never), as of the last [reconcile]. Sets how long the safety net sleeps. */
+    @Volatile private var nextWakeAt: Long? = null
+
+    /** A class is due but nothing is recording (e.g. the microphone was refused): look again soon. */
+    @Volatile private var retrySoon = false
+
+    /** The alarm last armed and when, so an unchanged one isn't pushed to the system again on every check. */
+    private var armedFor = 0L
+    private var armedAt = 0L
+
     override fun onCreate() {
         super.onCreate()
         isRunning = true
@@ -67,12 +77,13 @@ class TimetableService : LifecycleService() {
         recorder = Recorder(this)
         settings = SettingsStore(this)
         startInForeground()
-        // Safety net: don't rely on the alarm alone. While this service is alive, re-check the
-        // timetable every 15 seconds (reconcile is idempotent) so a class never starts late
-        // because an alarm was delayed, dropped or threw.
+        // Safety net: don't rely on the alarm alone. While this service is alive it re-checks the
+        // timetable (reconcile is idempotent) at every moment the recording state can change, so a class
+        // never starts late because an alarm was delayed, dropped or threw. Between those moments it
+        // looks once a minute, and every 15 seconds while a class is due but not recording.
         lifecycleScope.launch {
             while (true) {
-                delay(TICK_MS)
+                delay(nextCheckDelay())
                 runCatching { reconcile() }
                     .onFailure { EventLog.add(applicationContext, "Reconcile failed: ${it.javaClass.simpleName}: ${it.message}") }
             }
@@ -96,6 +107,7 @@ class TimetableService : LifecycleService() {
                     // A clip the user started by hand is theirs to stop.
                     if (session?.manual == false) stopClip()
                     AlarmScheduler.cancel(applicationContext)
+                    armedFor = 0L
                     if (session == null) stopSelf()
                 }
             }
@@ -121,6 +133,9 @@ class TimetableService : LifecycleService() {
         if (!settings.armed.first()) {
             if (session?.manual == false) stopClip()
             AlarmScheduler.cancel(ctx)
+            armedFor = 0L
+            nextWakeAt = null
+            retrySoon = false
             if (session == null) stopSelf()
             return@withLock
         }
@@ -147,9 +162,18 @@ class TimetableService : LifecycleService() {
                 }
             }
         }
-        RecordingPlan.nextWake(slots, skip, now)?.let { AlarmScheduler.scheduleAt(ctx, it) }
-            ?: AlarmScheduler.cancel(ctx)
+        val next = RecordingPlan.nextWake(slots, skip, now)
+        nextWakeAt = next
+        retrySoon = active != null && session == null
+        when {
+            next == null -> { AlarmScheduler.cancel(ctx); armedFor = 0L }
+            // Unchanged: leave it. It is still re-armed now and then in case the system dropped it.
+            next == armedFor && now - armedAt < REARM_MS -> Unit
+            else -> { AlarmScheduler.scheduleAt(ctx, next); armedFor = next; armedAt = now }
+        }
     }
+
+    private fun nextCheckDelay() = RecordingPlan.checkDelay(retrySoon, nextWakeAt, System.currentTimeMillis())
 
     /**
      * The one record button. Idle: start a clip now. Recording: stop and save it.
@@ -260,7 +284,7 @@ class TimetableService : LifecycleService() {
     companion object {
         private const val TAG = "TimetableService"
         private const val NOTIFICATION_ID = 1001
-        private const val TICK_MS = 15_000L
+        private const val REARM_MS = 5 * 60_000L
 
         const val ACTION_ARM = "com.studyplanner.app.ARM"
         const val ACTION_DISARM = "com.studyplanner.app.DISARM"

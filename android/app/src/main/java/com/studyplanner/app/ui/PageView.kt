@@ -37,6 +37,19 @@ fun PageView(url: String, onClose: () -> Unit, modifier: Modifier = Modifier) {
         val w = web
         if (w != null && w.canGoBack()) w.goBack() else onClose()
     }
+    // A page in the background has no business running its timers, animations or ads.
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> web?.apply { onPause(); pauseTimers() }
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> web?.apply { onResume(); resumeTimers() }
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
     DisposableEffect(Unit) {
         onDispose {
             CookieManager.getInstance().removeAllCookies(null)

@@ -30,6 +30,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.produceState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -311,12 +313,20 @@ fun glassButtonColors() = ButtonDefaults.buttonColors(
     disabledContentColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.4f),
 )
 
-/** Re-reads the clock every [intervalMs] so "now"-dependent UI stays current. */
+/**
+ * Re-reads the clock every [intervalMs] so "now"-dependent UI stays current. It only ticks while the app is on
+ * screen, and reads the clock again the moment the app comes back.
+ */
 @Composable
-fun rememberNow(intervalMs: Long = 30_000): State<Long> =
-    produceState(System.currentTimeMillis()) {
-        while (true) {
-            delay(intervalMs)
+fun rememberNow(intervalMs: Long = 30_000): State<Long> {
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    return produceState(System.currentTimeMillis(), lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             value = System.currentTimeMillis()
+            while (true) {
+                delay(intervalMs)
+                value = System.currentTimeMillis()
+            }
         }
     }
+}

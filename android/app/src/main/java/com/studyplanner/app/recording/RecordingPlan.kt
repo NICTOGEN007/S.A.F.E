@@ -67,6 +67,21 @@ object RecordingPlan {
         return candidates.minOrNull()
     }
 
+    const val RETRY_MS = 15_000L
+    const val IDLE_TICK_MS = 60_000L
+    const val MIN_TICK_MS = 1_000L
+
+    /**
+     * How long the service's safety net sleeps before looking at the timetable again: until [nextWake] (so a class
+     * starts on time even if its alarm doesn't), but never more than a minute (a clock change can move things);
+     * and a short [RETRY_MS] while a class is due but nothing is recording ([retrySoon]).
+     */
+    fun checkDelay(retrySoon: Boolean, nextWake: Long?, now: Long): Long {
+        if (retrySoon) return RETRY_MS
+        val due = nextWake ?: return IDLE_TICK_MS
+        return (due - now).coerceIn(MIN_TICK_MS, IDLE_TICK_MS)
+    }
+
     /** The next class start after [now], for showing "Next class" in the UI. */
     fun nextStart(
         slots: List<ScheduleSlot>,

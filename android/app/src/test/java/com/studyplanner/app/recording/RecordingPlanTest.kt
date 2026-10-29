@@ -110,4 +110,25 @@ class RecordingPlanTest {
         assertEquals(at(27, 9, 5, 7), RecordingFiles.startFromPath(File("/r/2026-10-27/090507_2.aac"), utc))
         assertNull(RecordingFiles.startFromPath(File("/r/not-a-date/090000.aac"), utc))
     }
+
+    // --- how long the service's safety net sleeps ---
+
+    private val t0 = 1_800_000_000_000L
+    private val sec = 1_000L
+
+    @Test fun safetyNetSleepsUntilTheNextChangeButNeverMoreThanAMinute() {
+        assertEquals(60 * sec, RecordingPlan.checkDelay(false, t0 + 40 * 60 * sec, t0))
+        assertEquals(60 * sec, RecordingPlan.checkDelay(false, null, t0)) // nothing scheduled: just a slow look
+        assertEquals(20 * sec, RecordingPlan.checkDelay(false, t0 + 20 * sec, t0))
+    }
+
+    @Test fun safetyNetLooksAtTheMomentAClassIsDueSoALateAlarmCostsNothing() {
+        assertEquals(1 * sec, RecordingPlan.checkDelay(false, t0 + 200, t0)) // never a busy loop
+        assertEquals(1 * sec, RecordingPlan.checkDelay(false, t0 - 5 * sec, t0)) // already past
+    }
+
+    @Test fun safetyNetRetriesQuicklyWhileAClassIsDueButNotRecording() {
+        assertEquals(15 * sec, RecordingPlan.checkDelay(true, t0 + 40 * 60 * sec, t0))
+        assertEquals(15 * sec, RecordingPlan.checkDelay(true, null, t0))
+    }
 }

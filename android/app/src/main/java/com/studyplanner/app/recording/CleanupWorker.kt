@@ -3,6 +3,7 @@ package com.studyplanner.app.recording
 import android.content.Context
 import android.util.Log
 import androidx.work.CoroutineWorker
+import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
@@ -52,10 +53,13 @@ class CleanupWorker(context: Context, params: WorkerParameters) :
         fun schedule(context: Context) {
             val request = PeriodicWorkRequestBuilder<CleanupWorker>(1, TimeUnit.DAYS)
                 .setInitialDelay(1, TimeUnit.MINUTES)
+                // Tidying can wait for a better moment than a nearly flat battery.
+                .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).build())
                 .build()
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 UNIQUE_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
+                // UPDATE, not KEEP, so phones that already have the daily job pick up the new constraint.
+                ExistingPeriodicWorkPolicy.UPDATE,
                 request,
             )
         }

@@ -98,6 +98,7 @@ class OrbSim {
     companion object {
         const val RINGS = 4
         const val RING_LIFE = 1.6f // keep in sync with the shader
+        const val IDLE_FRAME_S = 1f / 31f
     }
 }
 
@@ -118,6 +119,9 @@ fun Orb(mode: OrbMode, level: Float, modifier: Modifier = Modifier) {
         while (true) {
             androidx.compose.runtime.withFrameNanos { now ->
                 val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.1f)
+                // Breathing at rest looks the same at 30 fps, and skipping the other frames spares the GPU its shader
+                // pass. Anything moving with a voice, or any change of mode, runs at the full refresh rate.
+                if (last != 0L && liveMode == OrbMode.Idle && liveLevel < 0.02f && dt < OrbSim.IDLE_FRAME_S) return@withFrameNanos
                 last = now
                 sim.step(dt, liveMode, liveLevel)
                 frame++
