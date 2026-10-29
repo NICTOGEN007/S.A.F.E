@@ -138,7 +138,8 @@ def create_app(
                 await task
         await http.aclose()
 
-    app = FastAPI(title="S.E.C.U.R.E assistant", lifespan=lifespan)
+    # The server is reachable from the internet (Funnel), so it doesn't publish its API description.
+    app = FastAPI(title="S.E.C.U.R.E assistant", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.memory, app.state.hub, app.state.scheduler = memory, hub, scheduler
     app.state.budget, app.state.agent = budget, agent
 

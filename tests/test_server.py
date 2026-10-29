@@ -47,6 +47,12 @@ def test_health(client_and_parts):
     assert client.get("/health").json() == {"status": "ok"}
 
 
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
+def test_api_description_is_not_published(client_and_parts, path):
+    client, _ = client_and_parts
+    assert client.get(path).status_code == 404
+
+
 @pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer wrong"}, {"Authorization": TOKEN}])
 def test_rejects_bad_token(client_and_parts, headers):
     client, _ = client_and_parts
