@@ -73,6 +73,11 @@ dependencies {
     implementation(libs.coroutines.android)
     implementation(libs.okhttp)
     implementation(libs.jsoup)
+    // Only Porcupine itself: the service reads the microphone with its own AudioRecord, so the voice-processor helper
+    // (and the old androidx.fragment it drags in) isn't needed.
+    implementation(libs.porcupine.android) {
+        exclude(group = "ai.picovoice", module = "android-voice-processor")
+    }
 
     testImplementation(libs.junit)
     testImplementation(libs.json.test)

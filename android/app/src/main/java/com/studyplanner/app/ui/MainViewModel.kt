@@ -9,6 +9,10 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.studyplanner.app.ai.AssistantController
+import com.studyplanner.app.ai.WakeState
+import com.studyplanner.app.ai.WakeWordConfig
+import com.studyplanner.app.ai.WakeWordConfigStore
+import com.studyplanner.app.ai.WakeWordService
 import com.studyplanner.app.ai.Pairing
 import com.studyplanner.app.ai.PairingLink
 import com.studyplanner.app.cloud.CloudBackend
@@ -117,6 +121,31 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             activeProfile.collect { p -> if (p == Profile.REAL) assistant.activate() else assistant.deactivate() }
         }
     }
+
+    // --- wake word (real profile only; the settings card isn't reachable from the decoy) ---
+
+    private val _wakeConfig = MutableStateFlow(WakeWordConfigStore.load(app))
+    val wakeConfig: StateFlow<WakeWordConfig> = _wakeConfig.asStateFlow()
+    val wakeState: StateFlow<WakeState> = WakeWordService.state
+
+    /** Applies [change] to the saved wake word settings and, unless [save] is false, saves them and updates the service. */
+    fun updateWakeWord(save: Boolean = true, change: (WakeWordConfig) -> WakeWordConfig) {
+        val config = change(_wakeConfig.value)
+        _wakeConfig.value = config
+        if (!save) return
+        WakeWordConfigStore.save(app, config)
+        WakeWordService.apply(app)
+    }
+
+    /** Copies a custom wake word file the person picked and switches to it. */
+    fun importWakeWord(uri: Uri): Boolean {
+        if (!WakeWordConfigStore.importCustom(app, uri)) return false
+        updateWakeWord { it.copy(customWord = true) }
+        return true
+    }
+
+    /** Makes the service match the saved settings, e.g. once the microphone permission has been granted. */
+    fun refreshWakeWord() = WakeWordService.apply(app)
 
     // --- vault lifecycle ---
 

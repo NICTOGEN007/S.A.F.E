@@ -500,6 +500,8 @@ private fun SettingsScreen(vm: MainViewModel, modifier: Modifier) {
 
         NewsSettings(vm)
 
+        WakeWordSection(vm)
+
         CloudSection(vm)
 
         DiagnosticsCard()
