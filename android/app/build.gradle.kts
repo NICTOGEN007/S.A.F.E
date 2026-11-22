@@ -13,8 +13,8 @@ android {
         applicationId = "com.studyplanner.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.2.0"
+        versionCode = 4
+        versionName = "0.3.0"
     }
 
     buildTypes {
@@ -68,6 +68,8 @@ dependencies {
     implementation(libs.media3.session)
     implementation(libs.work.runtime.ktx)
     implementation(libs.biometric)
+    // biometric 1.1.0 brings Fragment 1.2.5, which mishandles registerForActivityResult; use a current one.
+    implementation(libs.fragment.ktx)
     implementation(libs.tink.android)
     implementation(libs.datastore.preferences)
     implementation(libs.coroutines.android)
