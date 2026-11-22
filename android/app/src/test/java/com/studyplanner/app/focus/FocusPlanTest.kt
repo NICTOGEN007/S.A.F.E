@@ -104,7 +104,7 @@ class FocusPlanTest {
     }
 
     @Test fun theNumberIsSetOnceAndCanNeverBeChanged() {
-        assertEquals(crush, withNumber.trustedNumber)
+        assertEquals("+919876543210", withNumber.trustedNumber) // stored clean: digits and the leading +
         assertEquals(withNumber, FocusPlan.setTrustedNumber(withNumber, "+91 90000 11111", now = hour))
         // Too short to be a phone number: not saved.
         assertNull(FocusPlan.setTrustedNumber(FocusRules(), "12", now = 0).trustedNumber)
@@ -139,6 +139,67 @@ class FocusPlanTest {
     @Test fun theWaitSurvivesTheFile() {
         val waiting = FocusPlan.requestWeekUnlock(withNumber, now = 1_795_400_000_000L)
         assertEquals(waiting, FocusRules.decode(FocusRules.encode(waiting)))
+    }
+
+    @Test fun browsersAreBlockedTheFirstTimeTheyreSeenEvenIfInstalledLater() {
+        val first = FocusPlan.blockNewBrowsers(FocusRules(), setOf("com.sec.android.app.sbrowser"))
+        assertTrue("com.sec.android.app.sbrowser" in first.blocked)
+        // Firefox installed later is blocked too.
+        val later = FocusPlan.blockNewBrowsers(first, setOf("com.sec.android.app.sbrowser", "org.mozilla.firefox"))
+        assertTrue("org.mozilla.firefox" in later.blocked)
+        // One the person unblocked stays unblocked.
+        val unblocked = FocusPlan.requestUnblock(later, "org.mozilla.firefox", now = 0, delayMs = 0)
+        val again = FocusPlan.blockNewBrowsers(unblocked, setOf("com.sec.android.app.sbrowser", "org.mozilla.firefox"))
+        assertFalse("org.mozilla.firefox" in again.blocked)
+        assertEquals(again, FocusRules.decode(FocusRules.encode(again)))
+    }
+
+    @Test fun dialingJustTheTailOfTheNumberDoesntCount() {
+        assertFalse(FocusPlan.numbersMatch("+91 98765 43210", "6543210"))
+        assertFalse(FocusPlan.numbersMatch("+91 98765 43210", "543210"))
+        assertTrue(FocusPlan.numbersMatch("+91 98765 43210", "98765 43210"))
+        assertTrue(FocusPlan.numbersMatch("2345 6789", "23456789")) // a short landline must match exactly
+    }
+
+    @Test fun aNumberWithAPauseOrSpacesIsSavedCleanAndReadsBack() {
+        val r = FocusPlan.setTrustedNumber(FocusRules(), " +91 98765-43210,12 ", now = 5)
+        assertEquals("+91987654321012", r.trustedNumber)
+        assertEquals(r, FocusRules.decode(FocusRules.encode(r)))
+        // A file written with a comma in the number still reads the time from the last comma.
+        assertEquals("+919876543210,12", FocusRules.decode("trusted=+919876543210,12,77").trustedNumber)
+        assertEquals(77L, FocusRules.decode("trusted=+919876543210,12,77").trustedSince)
+    }
+
+    @Test fun anAnsweredCallLiftsEveryBlockButDeletesNothing() {
+        val rules = FocusPlan.block(withNumber.copy(banned = setOf("com.example.slots")), reddit.packageName)
+        val lifted = FocusPlan.liftBlocks(rules)
+        assertTrue(lifted.paused)
+        assertEquals(emptySet<String>(), FocusPlan.toSuspend(apps, lifted, emptySet(), 0)) // Instagram and games too
+        // The lists are kept...
+        assertEquals(rules.banned, lifted.banned)
+        assertEquals(rules.blocked, lifted.blocked)
+        // ...and the number is used up, so the same call can't lift them again later.
+        assertNull(lifted.trustedNumber)
+        assertFalse(FocusPlan.callUnlocks(listOf(call()), lifted, now = 30 * min))
+        assertEquals(lifted, FocusRules.decode(FocusRules.encode(lifted)))
+    }
+
+    @Test fun enteringANewNumberBringsEveryBlockBack() {
+        val lifted = FocusPlan.liftBlocks(FocusPlan.block(withNumber, reddit.packageName))
+        val again = FocusPlan.setTrustedNumber(lifted, "+91 90000 11111", now = 2 * hour)
+        assertFalse(again.paused)
+        assertEquals(setOf(insta.packageName, game.packageName, reddit.packageName), FocusPlan.toSuspend(apps, again, emptySet(), 2 * hour))
+        // Only a call to the new number, made after it was entered, lifts them now.
+        assertFalse(FocusPlan.callUnlocks(listOf(call(number = "9876543210", at = 2 * hour + min)), again, now = 2 * hour + 5 * min))
+        assertFalse(FocusPlan.callUnlocks(listOf(call(number = "9000011111", at = hour)), again, now = 2 * hour + 5 * min))
+        assertTrue(FocusPlan.callUnlocks(listOf(call(number = "9000011111", at = 2 * hour + min)), again, now = 2 * hour + 5 * min))
+    }
+
+    @Test fun theWeeksWaitEndsWhenTheBlocksLift() {
+        val waiting = FocusPlan.requestWeekUnlock(withNumber, now = 0)
+        val lifted = FocusPlan.liftBlocks(waiting)
+        assertEquals(0L, lifted.weekUnlockAt)
+        assertNull(FocusPlan.nextUnblockAt(lifted))
     }
 
     @Test fun phoneNumbersMatchHoweverTheyreWritten() {

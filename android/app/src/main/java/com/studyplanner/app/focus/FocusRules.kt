@@ -8,15 +8,18 @@ import java.io.File
 
 /**
  * What the focus lock blocks. Two kinds of block, and every other app is left alone:
- *  - **Banned for good**: Instagram, every game (spotted automatically, see [FocusPlan.isBanned]) and anything in
+ *  - **Banned for good**: Instagram, every app that declares itself a game (see [FocusPlan.isBanned]) and anything in
  *    [banned]. Nothing in the app can lift a ban.
  *  - **Blocked**: the apps in [blocked], chosen by the person. Unblocking takes [FocusPlan.UNBLOCK_DELAY_MS]: an app
  *    being unblocked waits in [unblocking] (package → when it's freed) and stays blocked until then.
  * [sites] are extra websites Chrome refuses, on top of the banned ones ([FocusPlan.BANNED_SITES]); they can be removed.
  *
  * The one way to turn the whole lock off is an answered call to [trustedNumber] (see [FocusPlan.callUnlocks]), set at
- * [trustedSince]. It's chosen once and can never be changed. The second way is to wait a week: the lock comes off at
+ * [trustedSince]. It can't be changed while it's in force. The second way is to wait a week: the blocks lift at
  * [weekUnlockAt] (0 when no wait is running). Cancelling throws the wait away; starting again means a whole new week.
+ *
+ * Lifting the blocks ([paused]) deletes nothing: the lists stay, S.A.F.E stays device owner, and the used number is
+ * cleared. Entering a number again brings every block back, until a call to that number lifts them again.
  */
 data class FocusRules(
     val banned: Set<String> = emptySet(),
@@ -26,6 +29,10 @@ data class FocusRules(
     val trustedNumber: String? = null,
     val trustedSince: Long = 0,
     val weekUnlockAt: Long = 0,
+    /** Browsers already put on the blocked list once (see [FocusPlan.blockNewBrowsers]). */
+    val seenBrowsers: Set<String> = emptySet(),
+    /** The blocks are lifted (after an answered call or the week's wait) until a new number is entered. */
+    val paused: Boolean = false,
 ) {
     companion object {
         // A few lines of text rather than JSON, so it reads the same in unit tests (no Android) and on the phone.
@@ -36,6 +43,8 @@ data class FocusRules(
             r.sites.forEach { appendLine("site=$it") }
             r.trustedNumber?.let { appendLine("trusted=$it,${r.trustedSince}") }
             if (r.weekUnlockAt > 0) appendLine("weekunlock=${r.weekUnlockAt}")
+            r.seenBrowsers.sorted().forEach { appendLine("browser=$it") }
+            if (r.paused) appendLine("paused=1")
         }
 
         fun decode(text: String): FocusRules {
@@ -45,9 +54,12 @@ data class FocusRules(
             val sites = mutableListOf<String>()
             var trusted: Pair<String, Long>? = null
             var weekUnlockAt = 0L
+            val seenBrowsers = mutableSetOf<String>()
+            var paused = false
+            // The time is after the last comma, so a number that somehow holds a comma still reads back.
             fun numberAndTime(v: String): Pair<String, Long>? {
-                val number = v.substringBefore(',')
-                val time = v.substringAfter(',', "").toLongOrNull() ?: return null
+                val number = v.substringBeforeLast(',')
+                val time = v.substringAfterLast(',', "").toLongOrNull() ?: return null
                 return if (number.any { it.isDigit() }) number to time else null
             }
             text.lineSequence().forEach { line ->
@@ -64,6 +76,8 @@ data class FocusRules(
                     "site" -> sites += value
                     "trusted" -> trusted = numberAndTime(value)
                     "weekunlock" -> weekUnlockAt = value.toLongOrNull()?.takeIf { it > 0 } ?: 0
+                    "browser" -> seenBrowsers += value
+                    "paused" -> paused = value == "1"
                 }
             }
             // A pending unblock only means something for a blocked app.
@@ -71,6 +85,8 @@ data class FocusRules(
                 banned, blocked, unblocking.filterKeys { it in blocked }, sites,
                 trustedNumber = trusted?.first, trustedSince = trusted?.second ?: 0,
                 weekUnlockAt = weekUnlockAt,
+                seenBrowsers = seenBrowsers,
+                paused = paused,
             )
         }
 

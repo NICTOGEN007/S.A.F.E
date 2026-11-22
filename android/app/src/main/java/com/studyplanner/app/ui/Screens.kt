@@ -510,7 +510,8 @@ private fun MoreScreen(
                         TileNote(
                             when (val f = focus) {
                                 FocusStatus.NotSetUp -> "Ban Instagram and games for good"
-                                is FocusStatus.Active -> "${f.banned} banned · ${f.blocked} blocked"
+                                is FocusStatus.Active ->
+                                    if (f.lifted) "Blocks lifted · enter a number to block again" else "${f.banned} banned · ${f.blocked} blocked"
                             },
                         )
                     }
@@ -622,6 +623,7 @@ private fun IntruderPhotoSetting(vm: MainViewModel) {
     var camera by remember { mutableStateOf(cameraAllowed()) }
     LifecycleResumeEffect(Unit) { camera = cameraAllowed(); onPauseOrDispose {} }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        vm.cancelPickerTrip()
         camera = ok
         if (ok) vm.setIntruderPhoto(true)
     }

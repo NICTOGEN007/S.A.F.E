@@ -159,7 +159,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     val focusStatus: StateFlow<FocusStatus> = FocusEngine.status
 
     private fun changeFocus(change: (FocusRules) -> FocusRules) = viewModelScope.launch(Dispatchers.IO) {
-        FocusRulesStore.update(app, change)
+        runCatching { FocusRulesStore.update(app, change) }
         FocusEngine.apply(app)
     }
 
@@ -181,9 +181,17 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     /** Sets who to call to turn the lock off. Once only: it can never be changed. */
     fun setTrustedNumber(number: String) = viewModelScope.launch(Dispatchers.IO) {
-        FocusRulesStore.update(app) { FocusPlan.setTrustedNumber(it, number.trim(), System.currentTimeMillis()) }
+        runCatching { FocusRulesStore.update(app) { FocusPlan.setTrustedNumber(it, number, System.currentTimeMillis()) } }
         FocusEngine.grantCallLog(app)
         FocusEngine.apply(app)
+    }
+
+    /**
+     * Only while the blocks are lifted: gives up the lock so S.A.F.E can be uninstalled. [onDone] gets whether it may
+     * go ahead (the caller then opens Android's uninstall prompt, which the person can still cancel).
+     */
+    fun releaseForUninstall(onDone: (Boolean) -> Unit) = viewModelScope.launch {
+        onDone(withContext(Dispatchers.IO) { FocusEngine.releaseForUninstall(app) })
     }
 
     /** Starts the 7-day wait to turn the lock off; asking again changes nothing. */
@@ -305,6 +313,14 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     /** Call right before opening a system picker: the next trip out of the app doesn't lock it straight away. */
     fun expectPickerTrip() {
         tripRequestedAt = SystemClock.elapsedRealtime()
+    }
+
+    /**
+     * A permission prompt was answered. Prompts are see-through and don't take the app off the screen, so the grace
+     * [expectPickerTrip] armed for them must not linger for a later, unrelated exit.
+     */
+    fun cancelPickerTrip() {
+        tripRequestedAt = 0L
     }
 
     /** The app left the screen: lock now, or after the grace if a picker it opened is what covered it. */
@@ -553,6 +569,18 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             }
         }
         onDone(ok)
+    }
+
+    /**
+     * Saves a note whose editor went away without being closed, because the app locked. The vault has just locked, so
+     * there's no profile to check; the editor only ever exists in the real vault. Runs in the app's scope so it
+     * finishes whatever happens to the screen.
+     */
+    fun saveNoteOnLeave(item: VaultItem?, text: String) {
+        if (item == null && text.isBlank()) return
+        StudyPlannerApp.appScope.launch {
+            runCatching { if (item == null) VaultFileStore.addNote(app, text) else VaultFileStore.updateNote(app, item, text) }
+        }
     }
 
     // Decrypted thumbnails for the vault grid, in memory only (up to an eighth of the app's memory). Emptied when the

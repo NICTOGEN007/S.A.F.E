@@ -86,11 +86,14 @@ class VideoBuffer private constructor(private val pfd: ParcelFileDescriptor, pri
         suspend fun recoverLeftovers(context: Context) {
             val files = spillDir(context).listFiles() ?: return
             for (file in files) {
-                if (file.length() > 0) {
-                    val pfd = runCatching { ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY) }.getOrNull()
-                    if (pfd != null) VideoBuffer(pfd, null).use { VaultFileStore.addVideo(context, it, file.lastModified()) }
+                if (file.length() == 0L) {
+                    file.delete()
+                    continue
                 }
-                file.delete()
+                val pfd = runCatching { ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY) }.getOrNull() ?: continue
+                val id = VideoBuffer(pfd, null).use { VaultFileStore.addVideo(context, it, file.lastModified()) }
+                // Only once it's safely in the vault: if encrypting failed (e.g. storage full), try again next start.
+                if (id > 0) file.delete()
             }
         }
     }

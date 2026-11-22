@@ -23,7 +23,8 @@
     <!-- Focus lock: its one way off is an answered call to the trusted person, checked in the call log (read only for
          that number and only for the last hour). As device owner S.A.F.E grants itself this, so there's no prompt. -->
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
-    <!-- Focus lock: after the lock is turned off, S.A.F.E can offer to uninstall itself (Android asks to confirm). -->
+
+    <!-- Focus lock: while the blocks are lifted, S.A.F.E can be uninstalled from its own button (Android confirms). -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
 
     <!-- Focus lock: the apps it can ban or block, the browsers, and the essential apps it never blocks. -->

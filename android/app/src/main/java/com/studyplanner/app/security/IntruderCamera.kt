@@ -64,7 +64,9 @@ class IntruderCamera(context: Context, private val owner: LifecycleOwner) {
     }
 
     private suspend fun snap(): ByteArray? {
-        val ic = capture ?: bind() ?: return null
+        // The vault camera releases every camera use when it closes, ours included; bind again if that happened.
+        val cached = capture?.takeIf { c -> runCatching { provider?.isBound(c) == true }.getOrDefault(false) }
+        val ic = cached ?: run { capture = null; bind() } ?: return null
         // Give a camera that just opened a moment to set its exposure, or the first photo comes out dark.
         val wait = readyAt - System.currentTimeMillis()
         if (wait > 0) delay(wait)

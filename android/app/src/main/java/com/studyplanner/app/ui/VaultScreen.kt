@@ -73,7 +73,9 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -481,10 +483,23 @@ private fun NoteEditor(
         val loaded = vm.readNote(item)
         if (loaded == null) unreadable = true else { original = loaded; text = loaded }
     }
+    var closed by remember(item?.id) { mutableStateOf(false) }
     fun close() {
+        closed = true
         val before = original
         if (before != null && text != before) vm.saveNote(item, text) { ok -> if (!ok) onSaveFailed() }
         onClose()
+    }
+    // The editor can also vanish without being closed: the app locks when it leaves the screen, or on a shake. The
+    // text is saved then too (encrypting needs only the public key, so it works though the vault has just locked).
+    val latestText by rememberUpdatedState(text)
+    val latestOriginal by rememberUpdatedState(original)
+    val latestClosed by rememberUpdatedState(closed)
+    DisposableEffect(item?.id) {
+        onDispose {
+            val before = latestOriginal
+            if (!latestClosed && before != null && latestText != before) vm.saveNoteOnLeave(item, latestText)
+        }
     }
     Dialog(onDismissRequest = ::close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().imePadding()) {
@@ -498,7 +513,7 @@ private fun NoteEditor(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (onDelete != null) IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, contentDescription = "Delete note") }
+                if (onDelete != null) IconButton(onClick = { closed = true; onDelete() }) { Icon(Icons.Default.Delete, contentDescription = "Delete note") }
             }
             when {
                 unreadable -> Text("This note couldn't be opened.", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.error)

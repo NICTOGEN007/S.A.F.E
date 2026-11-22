@@ -51,8 +51,9 @@ import com.studyplanner.app.focus.InstalledApp
 
 /**
  * More > Focus: the focus lock. Instagram and games are banned for good; apps the person adds are blocked until they
- * unblock them (instantly for now, after a wait once testing is over). Every other app is left alone. The only way to
- * turn the lock off is an answered call to one trusted person, or a week's wait.
+ * unblock them (instantly for now, after a wait once testing is over). Every other app is left alone. The blocks lift
+ * only after an answered call to one trusted person, or a week's wait; nothing is deleted, and entering a number
+ * brings them back.
  */
 @Composable
 fun FocusScreen(vm: MainViewModel, modifier: Modifier) {
@@ -64,6 +65,8 @@ fun FocusScreen(vm: MainViewModel, modifier: Modifier) {
     val apps by produceState<List<FocusApp>?>(null, refresh, rules) { value = vm.focusApps() }
     // Kept here, not in the call tile: when the lock comes off the tile goes away, and the result must still show.
     var callResult by remember { mutableStateOf<FocusEngine.CallUnlock?>(null) }
+    var confirmUninstall by remember { mutableStateOf(false) }
+    val context = LocalContext.current
     var calledNumber by remember { mutableStateOf("") }
 
     Column(
@@ -74,13 +77,26 @@ fun FocusScreen(vm: MainViewModel, modifier: Modifier) {
         when (val s = status) {
             FocusStatus.NotSetUp -> SetupTile()
             is FocusStatus.Active -> {
-                BentoTile(Modifier.fillMaxWidth(), Bento.Mint) {
-                    TileLabel("Focus lock on")
-                    Text(
-                        "${s.banned} banned · ${s.blocked} blocked",
-                        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold,
-                    )
-                    TileNote("Only these apps are stopped. Every other app works as normal.")
+                if (s.lifted) {
+                    BentoTile(Modifier.fillMaxWidth(), Bento.Coral) {
+                        TileLabel("Blocks are lifted")
+                        Text("Nothing is blocked", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                        TileNote(
+                            "Your lists are kept (${s.banned} banned · ${s.blocked} blocked). Enter a number in Call to " +
+                                "unlock below and every block comes straight back on.",
+                        )
+                        TileNote("If you want, you can also uninstall S.A.F.E now. Only while the blocks are lifted.")
+                        OutlinedButton(onClick = { confirmUninstall = true }) { Text("Uninstall S.A.F.E") }
+                    }
+                } else {
+                    BentoTile(Modifier.fillMaxWidth(), Bento.Mint) {
+                        TileLabel("Focus lock on")
+                        Text(
+                            "${s.banned} banned · ${s.blocked} blocked",
+                            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold,
+                        )
+                        TileNote("Only these apps are stopped. Every other app works as normal.")
+                    }
                 }
                 val list = apps
                 if (list == null) {
@@ -91,16 +107,38 @@ fun FocusScreen(vm: MainViewModel, modifier: Modifier) {
                 }
                 SitesTile(vm, rules)
                 CallUnlockTile(vm, rules) { r -> calledNumber = rules.trustedNumber.orEmpty(); callResult = r }
-                WeekUnlockTile(vm, rules)
+                if (!rules.paused) WeekUnlockTile(vm, rules)
             }
         }
     }
     callResult?.let { CallResultDialog(it, calledNumber, onDismiss = { callResult = null }) }
+    if (confirmUninstall) {
+        AlertDialog(
+            onDismissRequest = { confirmUninstall = false },
+            title = { Text("Uninstall S.A.F.E?") },
+            text = {
+                Text(
+                    "The focus lock is removed first, then Android asks you to confirm the uninstall. Uninstalling " +
+                        "deletes everything in S.A.F.E on this phone: the vault, recordings and notes. If you cancel " +
+                        "Android's prompt, S.A.F.E stays, but without the focus lock (setting it up again needs the USB step).",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmUninstall = false
+                    vm.releaseForUninstall { ok ->
+                        if (ok) runCatching { context.startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:${context.packageName}"))) }
+                    }
+                }) { Text("Continue") }
+            },
+            dismissButton = { TextButton(onClick = { confirmUninstall = false }) { Text("Keep S.A.F.E") } },
+        )
+    }
 }
 
 /**
- * The one way to turn the lock off: call the trusted person. If the call connects, even for a second, the lock comes
- * off, and S.A.F.E offers to uninstall itself.
+ * The way to lift the blocks: call the trusted person. If the call connects, even for a second, every block lifts;
+ * nothing is deleted. Entering a number again (here) brings every block back until that number is called.
  */
 @Composable
 private fun CallUnlockTile(vm: MainViewModel, rules: FocusRules, onResult: (FocusEngine.CallUnlock) -> Unit) {
@@ -109,16 +147,22 @@ private fun CallUnlockTile(vm: MainViewModel, rules: FocusRules, onResult: (Focu
     var confirmNumber by remember { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
     val askCallLog = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        vm.cancelPickerTrip()
         if (ok) { checking = true; vm.unlockByCall { checking = false; onResult(it) } }
     }
     BentoTile(Modifier.fillMaxWidth(), Bento.Lilac) {
-        TileLabel("The only way off")
+        TileLabel("The way to lift the blocks")
         Text("Call to unlock", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
         val number = rules.trustedNumber
         if (number == null) {
             TileNote(
-                "Choose one person. To turn the lock off you'll have to call them, and they have to pick up. Even a " +
-                    "second counts. Nothing else can turn it off, and the number can never be changed.",
+                if (rules.paused) {
+                    "Enter a number to turn every block back on. From then on only an answered call to that number " +
+                        "lifts them again."
+                } else {
+                    "Choose one person. To lift the blocks you'll have to call them, and they have to pick up. Even a " +
+                        "second counts. The number can't be changed until a call to it has lifted the blocks."
+                },
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 GlassField(
@@ -129,12 +173,12 @@ private fun CallUnlockTile(vm: MainViewModel, rules: FocusRules, onResult: (Focu
                 TextButton(
                     onClick = { confirmNumber = entry.trim() },
                     enabled = entry.count { it.isDigit() } >= 6,
-                ) { Text("Save", color = Bento.Ink) }
+                ) { Text(if (rules.paused) "Block again" else "Save", color = Bento.Ink) }
             }
         } else {
             TileNote(
                 "Call $number. If they pick up, even for a second, come back here within the hour and tap the button. " +
-                    "Every block comes off, and you can uninstall S.A.F.E.",
+                    "Every block lifts. Nothing is deleted: to turn the blocks back on, you enter a number again.",
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = {
@@ -152,7 +196,7 @@ private fun CallUnlockTile(vm: MainViewModel, rules: FocusRules, onResult: (Focu
                     },
                     enabled = !checking,
                     colors = inkButtonColors(),
-                ) { Text(if (checking) "Checking…" else "I called, turn it off") }
+                ) { Text(if (checking) "Checking…" else "I called, lift the blocks") }
             }
         }
     }
@@ -162,12 +206,15 @@ private fun CallUnlockTile(vm: MainViewModel, rules: FocusRules, onResult: (Focu
             title = { Text("Is $n right?") },
             text = {
                 Text(
-                    "This number can never be changed. Check every digit: if it's wrong, the only way to ever turn the " +
-                        "focus lock off would be wiping the whole phone.",
+                    (if (rules.paused) "Every block comes back on now. " else "") +
+                        "This number can't be changed until an answered call to it lifts the blocks. Check every digit: " +
+                        "with a wrong number, the 7-day wait would be the only way to lift them.",
                 )
             },
             confirmButton = {
-                TextButton(onClick = { vm.setTrustedNumber(n); entry = ""; confirmNumber = null }) { Text("It's right, save it") }
+                TextButton(onClick = { vm.setTrustedNumber(n); entry = ""; confirmNumber = null }) {
+                    Text(if (rules.paused) "It's right, block again" else "It's right, save it")
+                }
             },
             dismissButton = { TextButton(onClick = { confirmNumber = null }) { Text("Let me check") } },
         )
@@ -180,7 +227,7 @@ private fun SetupTile() {
         TileLabel("Not set up")
         Text("Focus lock", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
         TileNote(
-            "Bans Instagram and every game for good, including ones installed later, and blocks any other app you " +
+            "Bans Instagram and games for good, including ones installed later, and blocks any other app you " +
                 "choose. Android enforces it, so it can't be uninstalled or turned off.",
         )
         TileNote(
@@ -210,7 +257,10 @@ private fun BannedTile(vm: MainViewModel, apps: List<FocusApp>, rules: FocusRule
             }
             IconButton(onClick = { picking = true }) { Icon(Icons.Default.Add, contentDescription = "Ban an app for good") }
         }
-        TileNote("Instagram and every game, spotted automatically, including any installed later.")
+        TileNote(
+            "Instagram, and every app that tells Android it's a game, including any installed later. Most games do, " +
+                "but not all: if one slips through, ban it here with +.",
+        )
         if (banned.isEmpty()) TileNote("Nothing installed is banned right now.")
         banned.forEach { app ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -371,15 +421,15 @@ private fun WeekUnlockTile(vm: MainViewModel, rules: FocusRules) {
         if (at > 0) {
             Text("Comes off ${WEEK_END.format(java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()))}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
             TileNote(
-                "The focus lock turns itself off then, even if S.A.F.E is closed. If you cancel, starting again means " +
-                    "waiting a whole new week.",
+                "Every block lifts then, even if S.A.F.E is closed; your lists are kept. If you cancel, starting again " +
+                    "means waiting a whole new week.",
             )
             OutlinedButton(onClick = { confirmCancel = true }) { Text("Cancel the wait") }
         } else {
             Text("7-day wait", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
             TileNote(
-                "Start it and the focus lock comes off by itself 7 days later. You can cancel any time, but starting " +
-                    "again means a whole new week.",
+                "Start it and every block lifts by itself 7 days later; your lists are kept. You can cancel any time, " +
+                    "but starting again means a whole new week.",
             )
             OutlinedButton(onClick = { confirmStart = true }) { Text("Start the 7-day wait") }
         }
@@ -388,7 +438,7 @@ private fun WeekUnlockTile(vm: MainViewModel, rules: FocusRules) {
         AlertDialog(
             onDismissRequest = { confirmStart = false },
             title = { Text("Start the 7-day wait?") },
-            text = { Text("In 7 days every block comes off. If you change your mind, cancel it before then.") },
+            text = { Text("In 7 days every block lifts. If you change your mind, cancel it before then.") },
             confirmButton = { TextButton(onClick = { confirmStart = false; vm.startWeekUnlock() }) { Text("Start") } },
             dismissButton = { TextButton(onClick = { confirmStart = false }) { Text("Not now") } },
         )
@@ -406,35 +456,25 @@ private fun WeekUnlockTile(vm: MainViewModel, rules: FocusRules) {
 
 @Composable
 private fun CallResultDialog(r: FocusEngine.CallUnlock, number: String, onDismiss: () -> Unit) {
-    val context = LocalContext.current
     val unlocked = r == FocusEngine.CallUnlock.Unlocked
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (unlocked) "Focus lock is off" else "Still locked") },
+        title = { Text(if (unlocked) "Blocks are lifted" else "Still blocked") },
         text = {
             Text(
                 when (r) {
                     FocusEngine.CallUnlock.Unlocked ->
-                        "Every app is unblocked and S.A.F.E is an ordinary app again. You can uninstall it now if you want."
+                        "Every app is unblocked. Nothing was deleted: your banned and blocked lists are kept. To turn " +
+                            "the blocks back on, enter a number in Call to unlock."
                     FocusEngine.CallUnlock.NoAnsweredCall ->
                         "There's no answered call to $number in the last hour. They have to pick up."
                     FocusEngine.CallUnlock.NoCallLogAccess ->
                         "S.A.F.E can't read the call log to check. Allow it when asked, or in Settings > Apps > S.A.F.E > Permissions."
                     FocusEngine.CallUnlock.NoNumber -> "Choose who to call first."
-                    FocusEngine.CallUnlock.Failed -> "Something went wrong turning it off. Try again."
+                    FocusEngine.CallUnlock.Failed -> "Something went wrong. Try again."
                 },
             )
         },
-        confirmButton = {
-            if (unlocked) {
-                TextButton(onClick = {
-                    onDismiss()
-                    runCatching { context.startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:${context.packageName}"))) }
-                }) { Text("Uninstall S.A.F.E") }
-            } else {
-                TextButton(onClick = onDismiss) { Text("OK") }
-            }
-        },
-        dismissButton = { if (unlocked) TextButton(onClick = onDismiss) { Text("Keep it") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("OK") } },
     )
 }

@@ -27,9 +27,12 @@ object FocusPlan {
     fun isBanned(app: InstalledApp, rules: FocusRules) =
         app.packageName in INSTAGRAM || app.isGame || app.packageName in rules.banned
 
-    /** The apps to suspend now: banned ones, and blocked ones whose unblocking hasn't come due. Essentials never. */
+    /**
+     * The apps to suspend now: banned ones, and blocked ones whose unblocking hasn't come due. Essentials never, and
+     * nothing while the blocks are lifted ([FocusRules.paused]).
+     */
     fun toSuspend(apps: Collection<InstalledApp>, rules: FocusRules, essentials: Set<String>, now: Long): Set<String> =
-        apps.filter { it.packageName !in essentials }
+        if (rules.paused) emptySet() else apps.filter { it.packageName !in essentials }
             .filter { isBanned(it, rules) || isBlocked(it.packageName, rules, now) }
             .map { it.packageName }
             .toSet()
@@ -47,6 +50,16 @@ object FocusPlan {
         } else {
             rules.copy(unblocking = rules.unblocking + (pkg to (rules.unblocking[pkg] ?: (now + delayMs))))
         }
+
+    /**
+     * Puts browsers S.A.F.E hasn't seen before on the blocked list: only Chrome can be told to refuse Instagram's site
+     * and the game sites. A browser seen before isn't touched, so one the person unblocked stays unblocked.
+     */
+    fun blockNewBrowsers(rules: FocusRules, browsers: Set<String>): FocusRules {
+        val new = browsers - rules.seenBrowsers
+        if (new.isEmpty()) return rules
+        return rules.copy(blocked = rules.blocked + new, seenBrowsers = rules.seenBrowsers + new)
+    }
 
     /** Blocks [pkg] (again): blocking is always immediate, and cancels any unblocking on the way. */
     fun block(rules: FocusRules, pkg: String): FocusRules =
@@ -85,12 +98,28 @@ object FocusPlan {
     data class CallRecord(val number: String, val outgoing: Boolean, val durationSec: Long, val date: Long)
 
     /**
-     * Sets the trusted number, once: it can never be changed, so a second call leaves the rules as they are. Calls made
-     * before it was set never count.
+     * Sets the trusted number. It can't be changed while it's in force: only once a call to it has lifted the blocks
+     * (which clears it) can another be entered, and entering it brings every block back. Calls made before it was set
+     * never count.
      */
-    fun setTrustedNumber(rules: FocusRules, number: String, now: Long): FocusRules =
-        if (rules.trustedNumber != null || number.count { it.isDigit() } < 6) rules
-        else rules.copy(trustedNumber = number, trustedSince = now)
+    fun setTrustedNumber(rules: FocusRules, number: String, now: Long): FocusRules {
+        val clean = cleanNumber(number)
+        return if (rules.trustedNumber != null || clean.count { it.isDigit() } < 6) rules
+        else rules.copy(trustedNumber = clean, trustedSince = now, paused = false)
+    }
+
+    /**
+     * Lifts every block after an answered call or the week's wait. Nothing is deleted: the lists stay. The number is
+     * used up, and any running wait ends, so the next lifting needs a call to a newly entered number (or a new week).
+     */
+    fun liftBlocks(rules: FocusRules): FocusRules =
+        rules.copy(paused = true, trustedNumber = null, trustedSince = 0, weekUnlockAt = 0)
+
+    /** Just the digits, with a leading "+" kept: no spaces, dashes, or the keyboard's pause (",") and wait (";"). */
+    fun cleanNumber(number: String): String {
+        val t = number.trim()
+        return (if (t.startsWith("+")) "+" else "") + t.filter { it.isDigit() }
+    }
 
     /**
      * True when the call log shows an answered call (connected for at least a second) to the trusted number, made in the
@@ -103,15 +132,15 @@ object FocusPlan {
     }
 
     /**
-     * Same phone number, however it was written: "+91 98765 43210", "098765-43210" and "9876543210" match. Compares
-     * the last 10 digits (or all of them, if fewer); fewer than 6 digits never matches.
+     * Same phone number, however it was written: "+91 98765 43210", "098765-43210" and "9876543210" match (when both
+     * have 10 or more digits, the last 10 must agree: the national number). Shorter numbers must match exactly, so
+     * dialling just the tail of the trusted number never counts.
      */
     fun numbersMatch(a: String, b: String): Boolean {
         val da = a.filter { it.isDigit() }
         val db = b.filter { it.isDigit() }
         if (da.length < 6 || db.length < 6) return false
-        val n = minOf(10, da.length, db.length)
-        return da.takeLast(n) == db.takeLast(n)
+        return if (da.length >= 10 && db.length >= 10) da.takeLast(10) == db.takeLast(10) else da == db
     }
 
     /** Every site Chrome refuses. */

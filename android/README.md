@@ -42,11 +42,11 @@ all built and verified. The remaining nice-to-haves are listed in the roadmap.
   vault, and Home tells you after your next real unlock.
 - **Shake to lock** (More → Phone controls): a shake while the app is open locks
   it at once.
-- **Focus lock** (More → Focus): Instagram and every game are banned for good
+- **Focus lock** (More → Focus): Instagram and games (apps that declare themselves games) are banned for good
   (new installs included), apps you choose are blocked until you unblock them, and
   Chrome refuses Instagram's site and game sites. Every other app is untouched.
   Android enforces it as *device owner*: it can't be uninstalled or force-stopped.
-  The only ways off are an answered call to one trusted person or a 7-day wait. One-time USB setup; see
+  The blocks lift only after an answered call to one trusted person or a 7-day wait (nothing is deleted; entering a number blocks again). One-time USB setup; see
   [docs/focus-lock.md](../docs/focus-lock.md).
 
 **Vault & cloud**

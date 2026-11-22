@@ -39,7 +39,8 @@ sealed interface FocusStatus {
     /** S.A.F.E isn't the device owner yet: the one-time USB setup hasn't been done. */
     data object NotSetUp : FocusStatus
 
-    data class Active(val banned: Int, val blocked: Int) : FocusStatus
+    /** Set up. While [lifted], nothing is blocked (after an answered call or the week's wait) until a number is entered. */
+    data class Active(val banned: Int, val blocked: Int, val lifted: Boolean = false) : FocusStatus
 }
 
 /** An app as the Focus screen shows it. */
@@ -53,15 +54,16 @@ data class FocusApp(
 /**
  * The focus lock, enforced by Android itself through S.A.F.E's device-owner rights.
  *
- * Banned apps (Instagram, every game) and blocked apps are *suspended*: greyed out, refused if opened, and closed if
+ * Banned apps (Instagram, apps that declare themselves games) and blocked apps are *suspended*: greyed out, refused if opened, and closed if
  * open. Android holds that itself, so it stays in force if S.A.F.E is stopped or the phone restarts. Chrome is told,
  * through its managed settings, to refuse Instagram's site, the big game sites and any added. Every other app is left
  * alone.
  *
  * As long as S.A.F.E is device owner it can't be uninstalled, force-stopped or cleared, and no other user or Secure Folder (which the bans
  * wouldn't reach) can be added; safe mode and factory reset from Settings are off. The only way to turn it off is an
- * answered call to the trusted person ([unlockByCall]) or a week's wait ([FocusPlan.requestWeekUnlock]); during testing a
- * USB command can too ([FocusRemoveReceiver]).
+ * answered call to the trusted person ([unlockByCall]) or a week's wait ([FocusPlan.requestWeekUnlock]), and those only
+ * lift the blocks: the lists stay, and entering a number brings them back. During testing a USB command can remove the
+ * lock completely ([FocusRemoveReceiver]).
  *
  * Battery: there's no polling and no timer. [apply] runs when something changes: S.A.F.E opens, an app is installed
  * ([FocusWatchService]), the phone starts, a rare safety check ([FocusWorker]), and when a waiting unblock comes due.
@@ -95,20 +97,32 @@ object FocusEngine {
 
     fun isSetUp(context: Context): Boolean = runCatching { dpm(context).isDeviceOwnerApp(context.packageName) }.getOrDefault(false)
 
-    /** Brings the phone in line with the rules. Cheap: a few calls to Android, no waiting. */
+    /**
+     * Brings the phone in line with the rules. Cheap: a few calls to Android, no waiting. Never throws: it runs on boot
+     * and from receivers next to unrelated work (alarms, to-dos), which a focus-lock failure mustn't take down.
+     */
     @Synchronized
     fun apply(context: Context) {
-        val app = context.applicationContext
+        runCatching { applyNow(context.applicationContext) }.onFailure { Log.e(TAG, "Couldn't apply the focus lock", it) }
+    }
+
+    private fun applyNow(app: Context) {
         if (!isSetUp(app)) {
             FocusRulesStore.load(app)
             _status.value = FocusStatus.NotSetUp
             return
         }
         val now = System.currentTimeMillis()
-        if (FocusRulesStore.isNew(app)) firstSetUp(app)
-        val rules = FocusRulesStore.update(app) { FocusPlan.settle(it, now) }
+        if (FocusRulesStore.isNew(app)) EventLog.add(app, "Focus lock set up")
+        // Any browser S.A.F.E hasn't seen before goes on the blocked list (Chrome is the only one that can be told to
+        // refuse sites), however late it was installed. One you unblock stays unblocked.
+        val browsers = browsers(app) - CHROME - essentials(app)
+        val rules = FocusRulesStore.update(app) { FocusPlan.blockNewBrowsers(FocusPlan.settle(it, now), browsers) }
         if (FocusPlan.weekUnlockDue(rules, now)) {
-            if (remove(app, "after the 7-day wait")) notifyWeekUp(app)
+            FocusRulesStore.update(app) { FocusPlan.liftBlocks(it) }
+            EventLog.add(app, "Focus: blocks lifted after the 7-day wait")
+            notifyWeekUp(app)
+            applyNow(app)
             return
         }
         val dpm = dpm(app)
@@ -139,52 +153,80 @@ object FocusEngine {
             EventLog.add(app, "Focus: ${suspended.size} apps blocked")
         }
 
-        runCatching { dpm.setApplicationRestrictions(admin, CHROME, chromeRules(FocusPlan.chromeSites(rules))) }
-            .onFailure { Log.w(TAG, "Couldn't set Chrome's blocked sites", it) }
+        if (!rules.paused) {
+            runCatching { dpm.setApplicationRestrictions(admin, CHROME, chromeRules(FocusPlan.chromeSites(rules))) }
+                .onFailure { Log.w(TAG, "Couldn't set Chrome's blocked sites", it) }
+        }
+
+        if (rules.paused) {
+            runCatching { dpm.setApplicationRestrictions(admin, CHROME, Bundle()) }
+        }
 
         val installed = apps.map { it.packageName }.toSet()
         _status.value = FocusStatus.Active(
             banned = apps.count { it.packageName !in essentials && FocusPlan.isBanned(it, rules) },
             blocked = (rules.blocked intersect installed).size,
+            lifted = rules.paused,
         )
 
         val next = FocusPlan.nextUnblockAt(rules)
         if (next == null) cancelAlarm(app) else scheduleAt(app, next)
-        FocusWatchService.ensureRunning(app)
+        // While the blocks are lifted there's nothing to watch for: the watcher sleeps until they're back.
+        if (rules.paused) FocusWatchService.stop(app) else FocusWatchService.ensureRunning(app)
         FocusWorker.schedule(app)
     }
 
     // --- the one way out: an answered call to the trusted person ---
 
-    /** What came of trying to turn the lock off with a call. */
+    /** What came of trying to lift the blocks with a call. */
     enum class CallUnlock { NoNumber, NoCallLogAccess, NoAnsweredCall, Unlocked, Failed }
 
     /**
-     * Turns the lock off if the call log shows an answered call to the trusted number in the last hour
-     * ([FocusPlan.callUnlocks]). The call log is read only for that, only around now, and nothing from it is kept.
+     * Lifts every block if the call log shows an answered call to the trusted number in the last hour
+     * ([FocusPlan.callUnlocks]). Nothing is deleted and S.A.F.E stays device owner; entering a number again brings the
+     * blocks back. The call log is read only for that, only around now, and nothing from it is kept.
      */
-    fun unlockByCall(context: Context): CallUnlock {
-        val app = context.applicationContext
+    @Synchronized
+    fun unlockByCall(context: Context): CallUnlock =
+        runCatching { unlockByCallNow(context.applicationContext) }.getOrElse { Log.e(TAG, "Call unlock failed", it); CallUnlock.Failed }
+
+    private fun unlockByCallNow(app: Context): CallUnlock {
         val now = System.currentTimeMillis()
         val rules = FocusRulesStore.update(app) { FocusPlan.settle(it, now) }
         if (rules.trustedNumber == null) return CallUnlock.NoNumber
         grantCallLog(app)
         val calls = recentCalls(app, now) ?: return CallUnlock.NoCallLogAccess
         if (!FocusPlan.callUnlocks(calls, rules, now)) return CallUnlock.NoAnsweredCall
-        return if (remove(app, "after an answered call to the trusted number")) CallUnlock.Unlocked else CallUnlock.Failed
+        FocusRulesStore.update(app) { FocusPlan.liftBlocks(it) }
+        EventLog.add(app, "Focus: blocks lifted after an answered call")
+        applyNow(app)
+        return CallUnlock.Unlocked
     }
 
-    /** The week is up and the lock came off, maybe with S.A.F.E closed: say so. */
+    /** The week is up and the blocks lifted, maybe with S.A.F.E closed: say so. */
     private fun notifyWeekUp(context: Context) {
         val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val n = NotificationCompat.Builder(context, StudyPlannerApp.ALERTS_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_timetable)
-            .setContentTitle("Focus lock is off")
-            .setContentText("Your 7-day wait is over. Every app is unblocked.")
+            .setContentTitle("Blocks are lifted")
+            .setContentText("Your 7-day wait is over. Enter a number in S.A.F.E to turn them back on.")
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
         runCatching { NotificationManagerCompat.from(context).notify(WEEK_UP_ID, n) }
+    }
+
+    /**
+     * Gives up the lock so S.A.F.E can be uninstalled: Android won't uninstall a device owner. Allowed **only while
+     * the blocks are lifted** (after an answered call or the week's wait), never while they're on. Uninstalling stays
+     * the person's choice: this is only reached from the optional "Uninstall S.A.F.E" button.
+     */
+    @Synchronized
+    fun releaseForUninstall(context: Context): Boolean {
+        val app = context.applicationContext
+        if (!isSetUp(app)) return true
+        if (!FocusRulesStore.load(app).paused) return false
+        return remove(app, "to uninstall S.A.F.E, while the blocks were lifted")
     }
 
     /** As device owner S.A.F.E gives itself call-log access, so there's no prompt to refuse in a weak moment. */
@@ -260,16 +302,6 @@ object FocusEngine {
         }.onFailure { Log.e(TAG, "Couldn't remove the focus lock", it) }.getOrDefault(false)
     }
 
-    /**
-     * The first time the lock is set up: other browsers go on the blocked list, since Chrome is the only one that can
-     * be told to refuse Instagram's site and the game sites. They can be unblocked like any blocked app.
-     */
-    private fun firstSetUp(context: Context) {
-        val browsers = browsers(context) - CHROME - essentials(context)
-        FocusRulesStore.update(context) { it.copy(blocked = it.blocked + browsers) }
-        EventLog.add(context, "Focus lock set up")
-    }
-
     // --- apps ---
 
     /** Every app with a launcher icon (except S.A.F.E), and whether it's a game. */
@@ -283,7 +315,11 @@ object FocusEngine {
             .map { InstalledApp(it.packageName, isGame(it)) }
     }
 
-    /** Games say so themselves (the Play Store requires it): their category, or the older "is game" flag. */
+    /**
+     * An app is a game when its manifest says so: its category, or the older "is game" flag. Both are optional, and
+     * the Play Store doesn't require them (its own category isn't visible on the phone), so a game that doesn't
+     * declare itself isn't caught; the person bans it by hand.
+     */
     @Suppress("DEPRECATION")
     private fun isGame(info: ApplicationInfo) =
         info.category == ApplicationInfo.CATEGORY_GAME || (info.flags and ApplicationInfo.FLAG_IS_GAME) != 0
