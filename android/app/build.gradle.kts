@@ -80,6 +80,10 @@ dependencies {
     implementation(libs.camera.camera2)
     implementation(libs.camera.lifecycle)
     implementation(libs.camera.view)
+    // Vault videos: recorded into memory (a memfd), then encrypted into the vault.
+    implementation(libs.camera.video)
+    // Reads the rotation stored in imported photos, so the vault shows them the right way up.
+    implementation(libs.exifinterface)
 
     testImplementation(libs.junit)
     testImplementation(libs.json.test)

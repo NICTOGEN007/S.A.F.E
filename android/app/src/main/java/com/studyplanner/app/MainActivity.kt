@@ -22,6 +22,9 @@ import androidx.core.content.ContextCompat
 import com.studyplanner.app.ui.GlassTheme
 import com.studyplanner.app.ui.MainViewModel
 import com.studyplanner.app.ui.PermissionState
+import com.studyplanner.app.focus.FocusEngine
+import com.studyplanner.app.phone.QuickCamera
+import kotlinx.coroutines.launch
 import com.studyplanner.app.phone.ShakeService
 import com.studyplanner.app.ui.RootScreen
 
@@ -72,8 +75,16 @@ class MainActivity : ComponentActivity() {
         // Opening the app is the one moment the microphone service may be started,
         // so use it to pick the timetable back up (e.g. after a reboot or a kill).
         vm.resumeTimetable()
-        // Shake for flashlight restarts here too if Android stopped it.
+        // The phone gestures restart here too if Android stopped them.
         ShakeService.apply(this)
+        QuickCamera.appVisible = true
+        // The focus lock re-checks itself whenever the app opens (cheap; nothing runs in the background).
+        com.studyplanner.app.StudyPlannerApp.appScope.launch { FocusEngine.apply(this@MainActivity) }
+    }
+
+    override fun onStop() {
+        QuickCamera.appVisible = false
+        super.onStop()
     }
 
     override fun onResume() {

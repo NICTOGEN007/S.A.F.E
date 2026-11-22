@@ -72,6 +72,15 @@ class ShakeDetectorTest {
         assertEquals(0, d.feed(10 * stepNs, 5) { 22f }.size) // would have completed it without the reset
     }
 
+    @Test fun autoOffDefaultsToOneMinuteAndReadsBackSavedChoices() {
+        assertEquals(ShakeAutoOff.Minute, ShakeAutoOff.DEFAULT)
+        assertEquals(60, ShakeAutoOff.DEFAULT.seconds)
+        assertEquals(ShakeAutoOff.FiveMinutes, ShakeAutoOff.parse("FiveMinutes"))
+        assertEquals(0, ShakeAutoOff.parse("Never").seconds) // never turns off by itself
+        assertEquals(ShakeAutoOff.DEFAULT, ShakeAutoOff.parse(null)) // older settings without the option
+        assertEquals(ShakeAutoOff.DEFAULT, ShakeAutoOff.parse("TenHours"))
+    }
+
     @Test fun savedSensitivityIsReadBackAndUnknownNamesFallBack() {
         assertEquals(ShakeSensitivity.Firm, ShakeSensitivity.parse("Firm"))
         assertEquals(ShakeSensitivity.DEFAULT, ShakeSensitivity.parse(null))

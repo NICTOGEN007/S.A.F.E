@@ -11,6 +11,7 @@ import com.studyplanner.app.R
 import com.studyplanner.app.StudyPlannerApp
 import com.studyplanner.app.data.AppDatabase
 import com.studyplanner.app.data.SettingsStore
+import com.studyplanner.app.focus.FocusEngine
 import com.studyplanner.app.phone.ShakeService
 import com.studyplanner.app.todo.TodoAlarms
 import kotlinx.coroutines.CoroutineScope
@@ -35,6 +36,7 @@ class BootReceiver : BroadcastReceiver() {
             val pending = goAsync()
             CoroutineScope(Dispatchers.Default).launch {
                 try {
+                    FocusEngine.apply(app)
                     TodoAlarms.rescheduleAll(app)
                     AlarmScheduler.rescheduleAll(app)
                 } finally {
@@ -51,6 +53,7 @@ class BootReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(Dispatchers.Default).launch {
             try {
+                FocusEngine.apply(app) // the focus lock's alarm doesn't survive a restart
                 TodoAlarms.rescheduleAll(app) // task alarms don't depend on the recorder being armed
                 if (!SettingsStore(app).armed.first()) return@launch
                 // No class to record: nothing to resume, so no nudge to open the app.

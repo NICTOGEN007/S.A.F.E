@@ -21,14 +21,21 @@ class Torch(context: Context) {
     @Volatile var isOn = false
         private set
 
+    /** Told (on the main thread) whenever the light goes on or off, by this app or any other way. */
+    var onChange: ((Boolean) -> Unit)? = null
+
     private val callback = object : CameraManager.TorchCallback() {
         override fun onTorchModeChanged(id: String, enabled: Boolean) {
-            if (id == cameraId) isOn = enabled
+            if (id != cameraId) return
+            isOn = enabled
+            onChange?.invoke(enabled)
         }
 
         // The camera is being used by an app, which also turns the torch off.
         override fun onTorchModeUnavailable(id: String) {
-            if (id == cameraId) isOn = false
+            if (id != cameraId) return
+            isOn = false
+            onChange?.invoke(false)
         }
     }
 
@@ -52,6 +59,18 @@ class Torch(context: Context) {
             null
         } catch (e: IllegalArgumentException) {
             null
+        }
+    }
+
+    /** Switches the light off if it's on. */
+    fun turnOff() {
+        val id = cameraId ?: return
+        if (!isOn) return
+        try {
+            cameras.setTorchMode(id, false)
+            isOn = false
+        } catch (e: CameraAccessException) {
+        } catch (e: IllegalArgumentException) {
         }
     }
 

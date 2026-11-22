@@ -10,6 +10,8 @@
     <!-- Shake for flashlight: a motion-sensor service with no matching standard type. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Twist for the vault camera: opens the camera over the lock screen, as the phone's own camera gesture does. -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -18,6 +20,46 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Focus lock: its one way off is an answered call to the trusted person, checked in the call log (read only for
+         that number and only for the last hour). As device owner S.A.F.E grants itself this, so there's no prompt. -->
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <!-- Focus lock: after the lock is turned off, S.A.F.E can offer to uninstall itself (Android asks to confirm). -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+
+    <!-- Focus lock: the apps it can ban or block, the browsers, and the essential apps it never blocks. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.DIAL" />
+        </intent>
+        <intent>
+            <action android:name="android.media.action.STILL_IMAGE_CAMERA" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SHOW_ALARMS" />
+        </intent>
+        <intent>
+            <action android:name="android.settings.SETTINGS" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="vnd.android.cursor.dir/contact" />
+        </intent>
+        <intent>
+            <action android:name="android.view.InputMethod" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="http" />
+        </intent>
+    </queries>
 
     <application
         android:name=".StudyPlannerApp"
@@ -46,6 +88,18 @@
             </intent-filter>
         </activity>
 
+        <!-- The vault camera alone, opened by the twist gesture, over the lock screen. It can add to the vault but not
+             open it, and closes as soon as it leaves the screen. -->
+        <activity
+            android:name=".QuickCameraActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:launchMode="singleTask"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:screenOrientation="portrait" />
+
         <service
             android:name=".recording.TimetableService"
             android:exported="false"
@@ -57,7 +111,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Reads the motion sensor for a shake gesture that switches the flashlight on or off, like the built-in gestures on Motorola phones." />
+                android:value="Reads the motion sensors for phone gestures the user switches on: shake to switch the flashlight, twist twice to open the in-app camera, like the built-in gestures on Motorola phones." />
         </service>
 
         <receiver
@@ -67,6 +121,43 @@
         <receiver
             android:name=".todo.TodoAlarmReceiver"
             android:exported="false" />
+
+        <!-- The focus lock's device-owner component (made device owner once, over USB). -->
+        <receiver
+            android:name=".focus.FocusAdmin"
+            android:exported="true"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/focus_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".focus.FocusAlarmReceiver"
+            android:exported="false" />
+
+        <!-- Testing period only: removes the focus lock on a USB command. DUMP is held only by the USB shell and the
+             system, so no app on the phone can send it. Deleted in the final version. -->
+        <receiver
+            android:name=".focus.FocusRemoveReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="com.studyplanner.app.REMOVE_FOCUS_LOCK" />
+            </intent-filter>
+        </receiver>
+
+        <service
+            android:name=".focus.FocusWatchService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Device-owner focus lock: waits for app installs to block newly installed games, as the user set up. Holds no sensors or wake locks." />
+        </service>
 
         <receiver
             android:name=".recording.BootReceiver"

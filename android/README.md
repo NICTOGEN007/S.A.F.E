@@ -37,11 +37,25 @@ all built and verified. The remaining nice-to-haves are listed in the roadmap.
   button. The one exception is the system file picker the app opens itself
   (vault import/export): it stays unlocked behind it for up to 90 seconds so the
   file can be saved, then locks anyway.
+- **Intruder photo** (Settings → Security, on by default): every wrong password
+  or recovery code on the lock screen quietly takes a front-camera photo into the
+  vault, and Home tells you after your next real unlock.
+- **Shake to lock** (More → Phone controls): a shake while the app is open locks
+  it at once.
+- **Focus lock** (More → Focus): Instagram and every game are banned for good
+  (new installs included), apps you choose are blocked until you unblock them, and
+  Chrome refuses Instagram's site and game sites. Every other app is untouched.
+  Android enforces it as *device owner*: it can't be uninstalled or force-stopped.
+  The only ways off are an answered call to one trusted person or a 7-day wait. One-time USB setup; see
+  [docs/focus-lock.md](../docs/focus-lock.md).
 
 **Vault & cloud**
-- An encrypted **vault** (section 9): import images (view them in-app) and any
-  other files (store and export only), or take photos with the built-in **vault
-  camera**, which saves them only to the vault, never to the gallery.
+- An encrypted **vault** (section 9), laid out like a gallery with filters: import
+  images (view them in-app) and any other files (store and export only), write
+  encrypted **notes**, or take photos and **videos** with the built-in **vault
+  camera**, which saves them only to the vault, never to the gallery. Long-press
+  to select several items and export or delete them together. **Twist the phone
+  twice** (Phone controls) to open the vault camera, even over the lock screen.
 - Optional **cloud backup** over WebDAV (section 8): recordings are uploaded
   already-encrypted, and can be fetched back for playback if the local copy was
   cleaned up.
@@ -216,7 +230,16 @@ app/src/main/java/com/studyplanner/app/
 │   ├── WebDavBackend.kt    # PUT/GET/DELETE over HTTP(S) basic auth
 │   └── UploadWorker.kt     # Uploads encrypted recordings in the background
 ├── vault/
-│   └── VaultFileStore.kt   # Import / view / export encrypted vault files
+│   ├── VaultFileStore.kt   # Import / view / export vault files, notes, videos
+│   ├── VaultKinds.kt       # Image / video / note / file, filters and sorting
+│   ├── VaultCamera.kt      # Saves the camera's photos and videos (works locked)
+│   ├── VideoBuffer.kt      # In-memory (memfd) recording buffer for videos
+│   └── CameraFrames.kt     # Camera frame → upright JPEG, in memory
+├── security/
+│   ├── IntruderCamera.kt   # Front-camera photo on a wrong password
+│   └── IntruderStore.kt    # The setting and the wrong-password tally
+├── phone/                  # Phone controls: shake for flashlight, twist for
+│                           # camera (gesture service), shake to lock
 ├── data/
 │   ├── Profile.kt          # REAL vs DECOY data separation
 │   ├── Entities.kt         # Recording, ScheduleSlot, SkipDate, VaultItem
@@ -320,6 +343,18 @@ The decoy's data lives in a separate database and file area (`Profile.DECOY`),
 so the decoy can never surface anything real. A wrong password just says
 "Incorrect".
 
+**Intruder photo.** Each wrong password (or recovery code) is counted, and with
+**Settings → Security → Intruder photo** on (the default, once the camera is
+allowed) the front camera takes a photo of whoever typed it. There is no preview
+and no shutter sound; Android's green camera dot does show for a moment, which
+can't be hidden. The photo is encrypted into the vault with the public key, so
+this works while locked, and is named `Intruder <date time>.jpg`. After your next
+**real** unlock, Home shows how many wrong passwords were typed and when, with a
+button to the photos; the decoy never shows it. The tally (counts and times only)
+is kept in plain app preferences because the lock screen needs it before anything
+can be decrypted. The camera opens only after a wrong password and closes 30
+seconds after the last one or when the lock screen goes.
+
 > The lock is enforced by the app. On an unrooted phone a roommate can't modify
 > the app or read its private storage, so this holds against them. It is not
 > meant to defeat a forensics lab — that's not the threat here.
@@ -350,8 +385,20 @@ The **Vault** tab (real profile only) stores images and files encrypted with the
 same envelope as recordings. Tap **+** to import from the system file picker;
 imported files are encrypted immediately and the original is left where it was.
 Images can be viewed in-app (decrypted into memory only). Any file can be
-exported back out to a location you choose. Nothing in the vault is ever
-modified in place — it's store, view and export only, as you asked.
+exported back out to a location you choose. Apart from notes, nothing in the
+vault is ever modified in place: it's store, view and export only, as you asked.
+
+It's laid out like a gallery: thumbnails for images and videos (themselves
+encrypted, next to each file as `.thumb`), filters for All / Images / Videos /
+Notes / Files, and a sort order. **Long-press** an item to start selecting; then
+tap others, or select all that are shown, and **export** them into a folder you
+pick or **delete** them together.
+
+**Notes.** The pen button writes a note. It's encrypted like any vault file; its
+first line is its title, which, like the rest of the text, is only inside the
+encrypted file (the database only knows it as `Note <date time>.txt`). Closing
+the note saves it; an edit writes a new encrypted file and deletes the old one.
+A note exports as a plain `.txt` file.
 
 **Vault camera.** Open it from **More → Camera** or the camera button in the
 Vault. Each photo is held in memory, turned upright, and encrypted straight into
@@ -359,6 +406,27 @@ the vault (`VaultFileStore.addPhoto`). It never goes to the gallery or shared
 storage, and no unencrypted copy is ever written to disk. Imports are also
 encrypted as they stream in, with no temporary copy. Photos are capped at about
 12 MP so that turning one upright fits in memory.
+
+**Videos.** Switch the camera to **Video**. A video can't be encrypted while it is
+being recorded (the MP4 writer goes back to fill in the file's index at the
+end), so it is recorded into a *memfd*: an anonymous file that lives only in
+memory, with no name or place on disk, and vanishes if the app is killed. When
+recording stops (or the camera closes, or the app is left mid-video) it is
+encrypted into the vault and the memory freed (`VideoBuffer`). Recording is Full
+HD at most, with sound when the microphone is allowed, and stops by itself when
+it reaches a third of the phone's free memory (between 64 MB and 1 GB, roughly
+a few minutes to ten), keeping what was recorded. Android 10 has no memfd: there
+the video goes to a private app file that is encrypted and deleted the moment
+recording stops (or on the next start, after a crash). Videos can be exported;
+there's no in-app player yet.
+
+**Twist for camera.** With **Phone controls → Twist for vault camera** on, two
+quick twists of the wrist open the vault camera from anywhere. With the phone
+locked or its screen off it opens straight over the lock screen
+(`QuickCameraActivity`). That screen holds no key: it can add photos and videos
+to the vault, never show what's in it, and it closes the moment it leaves the
+screen. While you're in another app, Android only allows a banner, which opens
+the camera when tapped.
 
 ---
 

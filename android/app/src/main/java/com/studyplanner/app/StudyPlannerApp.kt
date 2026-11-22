@@ -13,6 +13,8 @@ import com.studyplanner.app.crypto.Vault
 import com.studyplanner.app.recording.CleanupWorker
 import com.studyplanner.app.todo.TodoAlarmReceiver
 import com.studyplanner.app.recording.EventLog
+import com.studyplanner.app.security.IntruderStore
+import com.studyplanner.app.vault.VideoBuffer
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +36,12 @@ class StudyPlannerApp : Application() {
         File(filesDir, "wake.cfg").delete()
         File(filesDir, "wake.ppn").delete()
         createNotificationChannels()
+        IntruderStore.load(this)
+        // A recording decrypted to play (or downloaded to decrypt) is deleted when playback stops; one left behind by a
+        // process that was killed mid-playback is deleted here.
+        cacheDir.listFiles { f -> f.name.startsWith("play_") || f.name.startsWith("dl_") }?.forEach { it.delete() }
+        // Android 10 only: a vault video cut off by a crash is encrypted into the vault now (see VideoBuffer).
+        if (Vault.isSetup && !SelfDestruct.isPending(this)) appScope.launch { VideoBuffer.recoverLeftovers(this@StudyPlannerApp) }
         CleanupWorker.schedule(this)
         UploadWorker.schedulePeriodic(this)
         NewsWorker.schedule(this)

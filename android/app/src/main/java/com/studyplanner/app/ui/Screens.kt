@@ -2,7 +2,16 @@
 
 package com.studyplanner.app.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.compose.material.icons.filled.Block
+import com.studyplanner.app.focus.FocusStatus
+import com.studyplanner.app.security.IntruderReport
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -93,7 +102,7 @@ private enum class Tab(val label: String, val icon: ImageVector) {
     More("More", Icons.Default.MoreHoriz),
 }
 
-private enum class MoreDest { Recordings, Vault, Controls, Settings }
+private enum class MoreDest { Recordings, Vault, Focus, Controls, Settings }
 
 @Composable
 fun AppScreen(
@@ -116,10 +125,14 @@ fun AppScreen(
     var moreDest by remember { mutableStateOf<MoreDest?>(null) }
     BackHandler(enabled = tab == Tab.More && moreDest != null) { moreDest = null }
 
+    // Phone controls > Shake to lock: a shake while the app is open locks it (in either profile).
+    val controls by vm.phoneControls.collectAsStateValue()
+    ShakeToLockEffect(controls.shakeLock, controls.shakeSensitivity) { vm.lock() }
+
     // The vault camera takes the whole screen, bottom bar included. Its photos go only to the vault, so real profile only.
     var cameraOpen by remember { mutableStateOf(false) }
     if (cameraOpen && !decoy) {
-        CameraScreen(vm, onClose = { cameraOpen = false })
+        CameraScreen(onClose = { cameraOpen = false })
         return
     }
 
@@ -228,6 +241,7 @@ private fun HomeScreen(
     val tasks by vm.todos.collectAsStateValue()
     val news by vm.news.collectAsStateValue()
     val vaultItems by vm.vaultItems.collectAsStateValue()
+    val intruders by vm.intruderReport.collectAsStateValue()
     val newsTopics by vm.newsTopics.collectAsStateValue()
     val topStory = remember(news, newsTopics) { briefOf(news, newsTopics).firstOrNull() }
     val ui by vm.assistant.ui.collectAsStateValue()
@@ -253,6 +267,9 @@ private fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         BentoHeader("S.A.F.E", today.format(TODAY_FORMAT))
+
+        intruders?.let { r -> IntruderTile(r, onOpenVault = onOpenVault, onDismiss = { vm.dismissIntruderReport() }) }
+
 
         BentoTile(Modifier.fillMaxWidth(), Bento.Blue) {
             when {
@@ -392,6 +409,31 @@ private fun HomeScreen(
     }
 }
 
+/** Someone typed wrong passwords while the app was locked. Shown until dismissed, in the real profile only. */
+@Composable
+private fun IntruderTile(report: IntruderReport, onOpenVault: () -> Unit, onDismiss: () -> Unit) {
+    BentoTile(Modifier.fillMaxWidth(), Bento.Coral) {
+        TileLabel("While you were away")
+        Text(
+            if (report.attempts == 1) "1 wrong password" else "${report.attempts} wrong passwords",
+            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold,
+        )
+        TileNote(
+            (if (report.attempts == 1) "At ${whenText(report.lastAt, System.currentTimeMillis())}."
+            else "From ${whenText(report.firstAt, System.currentTimeMillis())} to ${clockText(report.lastAt)}.") +
+                when (report.photos) {
+                    0 -> " No photo was taken."
+                    1 -> " 1 photo of whoever typed it is in the vault."
+                    else -> " ${report.photos} photos of whoever typed them are in the vault."
+                },
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+            if (report.photos > 0) Button(onClick = onOpenVault, colors = inkButtonColors()) { Text("See photos") }
+            TextButton(onClick = onDismiss) { Text("Dismiss", color = Bento.Ink) }
+        }
+    }
+}
+
 @Composable
 internal fun PulsingDot(color: Color = MaterialTheme.colorScheme.primary) {
     val transition = rememberInfiniteTransition(label = "pulse")
@@ -432,6 +474,7 @@ private fun MoreScreen(
         val recordings by vm.recordings.collectAsStateValue()
         val vaultItems by vm.vaultItems.collectAsStateValue()
         val controls by vm.phoneControls.collectAsStateValue()
+        val focus by vm.focusStatus.collectAsStateValue()
         Column(
             modifier.verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -455,9 +498,23 @@ private fun MoreScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text("Camera", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
-                        TileNote("Photos go straight into the vault, never the gallery")
+                        TileNote("Photos and videos go straight into the vault, never the gallery")
                     }
                     Icon(Icons.Default.PhotoCamera, contentDescription = null)
+                }
+            }
+            BentoTile(Modifier.fillMaxWidth(), Bento.Lilac, onClick = { onDest(MoreDest.Focus) }) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("Focus", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                        TileNote(
+                            when (val f = focus) {
+                                FocusStatus.NotSetUp -> "Ban Instagram and games for good"
+                                is FocusStatus.Active -> "${f.banned} banned · ${f.blocked} blocked"
+                            },
+                        )
+                    }
+                    Icon(Icons.Default.Block, contentDescription = null)
                 }
             }
             BentoTile(Modifier.fillMaxWidth(), Bento.Mint, onClick = { onDest(MoreDest.Controls) }) {
@@ -497,6 +554,7 @@ private fun MoreScreen(
                 when (dest) {
                     MoreDest.Recordings -> RecordingsScreen(vm, micGranted, inner)
                     MoreDest.Vault -> VaultScreen(vm, onOpenCamera, inner)
+                    MoreDest.Focus -> FocusScreen(vm, inner)
                     MoreDest.Controls -> PhoneControlsScreen(vm, inner)
                     MoreDest.Settings -> SettingsScreen(vm, inner)
                 }
@@ -543,6 +601,7 @@ private fun SettingsScreen(vm: MainViewModel, modifier: Modifier) {
         GlassCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Security", fontWeight = FontWeight.Bold)
+                IntruderPhotoSetting(vm)
                 OutlinedButton(onClick = { vm.lock() }) { Text("Lock now") }
                 Text(
                     "The app also locks automatically whenever it goes to the background.",
@@ -551,6 +610,51 @@ private fun SettingsScreen(vm: MainViewModel, modifier: Modifier) {
                 )
             }
         }
+    }
+}
+
+/** Settings > Security > Intruder photo. Turning it on asks for the camera if it isn't allowed yet. */
+@Composable
+private fun IntruderPhotoSetting(vm: MainViewModel) {
+    val context = LocalContext.current
+    val on by vm.intruderPhotoOn.collectAsStateValue()
+    fun cameraAllowed() = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    var camera by remember { mutableStateOf(cameraAllowed()) }
+    LifecycleResumeEffect(Unit) { camera = cameraAllowed(); onPauseOrDispose {} }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        camera = ok
+        if (ok) vm.setIntruderPhoto(true)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("Intruder photo", fontWeight = FontWeight.Medium)
+            Text(
+                "On every wrong password, the front camera quietly takes a photo and saves it to the vault. " +
+                    "Home tells you after you unlock. Android shows its green camera dot for a moment.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (on && !camera) {
+                Text(
+                    "The camera isn't allowed, so wrong passwords are only counted.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+        Switch(
+            checked = on && camera,
+            onCheckedChange = { want ->
+                when {
+                    !want -> vm.setIntruderPhoto(false)
+                    camera -> vm.setIntruderPhoto(true)
+                    else -> {
+                        vm.expectPickerTrip() // the permission dialog mustn't lock the app
+                        ask.launch(Manifest.permission.CAMERA)
+                    }
+                }
+            },
+        )
     }
 }
 

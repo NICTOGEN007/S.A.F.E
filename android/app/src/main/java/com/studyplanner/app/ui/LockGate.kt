@@ -57,6 +57,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.studyplanner.app.security.IntruderCamera
+import kotlinx.coroutines.launch
 import com.studyplanner.app.crypto.RecoveryCode
 import com.studyplanner.app.crypto.UnlockResult
 import com.studyplanner.app.crypto.VaultState
@@ -228,6 +234,17 @@ private fun UnlockScreen(vm: MainViewModel) {
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
 
+    // Every wrong password or recovery code is counted, and photographed when that's switched on (Settings > Security).
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    val intruder = remember { IntruderCamera(context, owner) }
+    DisposableEffect(Unit) { onDispose { intruder.release() } }
+    val scope = rememberCoroutineScope()
+    fun wrong() {
+        error = true
+        scope.launch { intruder.onWrongPassword() }
+    }
+
     // Enter and the button do the same thing, and either one puts the keyboard away at once.
     fun submitPassword() {
         if (password.isEmpty() || unlocking) return
@@ -238,7 +255,7 @@ private fun UnlockScreen(vm: MainViewModel) {
         vm.unlock(pw) { result ->
             unlocking = false
             pw.fill('\u0000')
-            if (result == UnlockResult.FAILED) error = true
+            if (result == UnlockResult.FAILED) wrong()
         }
     }
 
@@ -251,7 +268,7 @@ private fun UnlockScreen(vm: MainViewModel) {
         vm.unlockWithRecovery(code) { result ->
             unlocking = false
             code.fill('\u0000')
-            if (result == UnlockResult.FAILED) error = true
+            if (result == UnlockResult.FAILED) wrong()
         }
     }
 

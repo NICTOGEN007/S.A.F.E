@@ -3,6 +3,7 @@ package com.studyplanner.app.ui
 import android.Manifest
 import android.app.Application
 import android.graphics.Bitmap
+import android.util.LruCache
 import android.content.pm.PackageManager
 import android.media.MediaPlayer
 import android.net.Uri
@@ -45,6 +46,14 @@ import com.studyplanner.app.recording.RecordingPlan
 import com.studyplanner.app.recording.RecordingFiles
 import com.studyplanner.app.recording.TimetableService
 import com.studyplanner.app.todo.TodoAlarms
+import com.studyplanner.app.focus.FocusApp
+import com.studyplanner.app.focus.FocusEngine
+import com.studyplanner.app.focus.FocusPlan
+import com.studyplanner.app.focus.FocusRules
+import com.studyplanner.app.focus.FocusRulesStore
+import com.studyplanner.app.focus.FocusStatus
+import com.studyplanner.app.security.IntruderReport
+import com.studyplanner.app.security.IntruderStore
 import com.studyplanner.app.vault.VaultFileStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -59,6 +68,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -77,6 +87,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private companion object {
         const val NEWS_STALE_MS = 60 * 60 * 1000L
         const val VIEWER_MAX_PX = 2048
+        const val NOTE_PREVIEW_CHARS = 240
         /** How long the app stays unlocked behind a system picker it opened. */
         const val TRIP_GRACE_MS = 90_000L
         /** The picker must actually open this soon after being asked for, or the grace doesn't apply. */
@@ -134,12 +145,67 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     val phoneControls: StateFlow<PhoneControls> = PhoneControlsStore.config.also { PhoneControlsStore.load(app) }
     val shakeState: StateFlow<ShakeState> = ShakeService.state
+    val twistState: StateFlow<ShakeState> = ShakeService.twistState
 
     /** Saves [change] to the phone controls and starts or stops the shake service to match. */
     fun updatePhoneControls(change: (PhoneControls) -> PhoneControls) {
         PhoneControlsStore.save(app, change(phoneControls.value))
         ShakeService.apply(app)
     }
+
+    // --- focus lock (More > Focus) ---
+
+    val focusRules: StateFlow<FocusRules> = FocusRulesStore.rules.also { FocusRulesStore.load(app) }
+    val focusStatus: StateFlow<FocusStatus> = FocusEngine.status
+
+    private fun changeFocus(change: (FocusRules) -> FocusRules) = viewModelScope.launch(Dispatchers.IO) {
+        FocusRulesStore.update(app, change)
+        FocusEngine.apply(app)
+    }
+
+    fun refreshFocus() = viewModelScope.launch(Dispatchers.IO) { FocusEngine.apply(app) }
+
+    suspend fun focusApps(): List<FocusApp> = withContext(Dispatchers.IO) { FocusEngine.listApps(app) }
+
+    /** Bans [pkg] for good. Nothing in the app can undo it. */
+    fun banApp(pkg: String) = changeFocus { it.copy(banned = it.banned + pkg, blocked = it.blocked - pkg, unblocking = it.unblocking - pkg) }
+
+    fun blockApp(pkg: String) = changeFocus { FocusPlan.block(it, pkg) }
+
+    /** Unblocks [pkg]: at once for now, after a wait once testing is over (FocusPlan.UNBLOCK_DELAY_MS). */
+    fun unblockApp(pkg: String) = changeFocus { FocusPlan.requestUnblock(it, pkg, System.currentTimeMillis()) }
+
+    fun blockSite(site: String) = changeFocus { if (site in it.sites) it else it.copy(sites = it.sites + site) }
+
+    fun unblockSite(site: String) = changeFocus { it.copy(sites = it.sites - site) }
+
+    /** Sets who to call to turn the lock off. Once only: it can never be changed. */
+    fun setTrustedNumber(number: String) = viewModelScope.launch(Dispatchers.IO) {
+        FocusRulesStore.update(app) { FocusPlan.setTrustedNumber(it, number.trim(), System.currentTimeMillis()) }
+        FocusEngine.grantCallLog(app)
+        FocusEngine.apply(app)
+    }
+
+    /** Starts the 7-day wait to turn the lock off; asking again changes nothing. */
+    fun startWeekUnlock() = changeFocus { FocusPlan.requestWeekUnlock(it, System.currentTimeMillis()) }
+
+    /** Cancels the wait at once. Starting again means a whole new week. */
+    fun cancelWeekUnlock() = changeFocus { FocusPlan.cancelWeekUnlock(it) }
+
+    /** Checks the call log for an answered call to the trusted person and, if there is one, turns the lock off. */
+    fun unlockByCall(onResult: (FocusEngine.CallUnlock) -> Unit) = viewModelScope.launch {
+        onResult(withContext(Dispatchers.IO) { FocusEngine.unlockByCall(app) })
+    }
+
+    // --- intruder photo (Settings > Security) ---
+
+    val intruderPhotoOn: StateFlow<Boolean> = IntruderStore.enabled
+    /** Wrong passwords since the owner last looked. Shown on Home in the real profile only. */
+    val intruderReport: StateFlow<IntruderReport?> = IntruderStore.report
+
+    fun setIntruderPhoto(on: Boolean) = IntruderStore.setEnabled(app, on)
+
+    fun dismissIntruderReport() = IntruderStore.clearReport(app)
 
     // --- vault lifecycle ---
 
@@ -215,6 +281,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun lock() {
+        thumbs.evictAll()
+        notePreviews.evictAll()
         tripLock?.cancel()
         tripLock = null
         tripExpiresAt = 0L
@@ -428,25 +496,88 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     // --- vault files ---
 
+    private val _vaultAdding = MutableStateFlow(0)
+    /** How many picked files are still being encrypted into the vault. */
+    val vaultAdding: StateFlow<Int> = _vaultAdding.asStateFlow()
+
     fun importFiles(uris: List<Uri>) = viewModelScope.launch(Dispatchers.IO) {
-        uris.forEach { VaultFileStore.import(app, it) }
+        _vaultAdding.update { it + uris.size }
+        uris.forEach { uri ->
+            try {
+                VaultFileStore.import(app, uri)
+            } finally {
+                _vaultAdding.update { it - 1 }
+            }
+        }
     }
 
-    fun deleteVaultItem(item: VaultItem) = viewModelScope.launch(Dispatchers.IO) {
-        VaultFileStore.delete(app, item)
+    fun deleteVaultItem(item: VaultItem) = deleteVaultItems(listOf(item))
+
+    fun deleteVaultItems(items: List<VaultItem>) = viewModelScope.launch(Dispatchers.IO) {
+        items.forEach { item ->
+            thumbs.remove(item.id)
+            VaultFileStore.delete(app, item)
+        }
     }
 
-    /** Decrypts a vault image into memory for viewing; null if it can't be read. */
-    fun openImage(item: VaultItem, onReady: (Bitmap?) -> Unit) = viewModelScope.launch {
-        onReady(withContext(Dispatchers.Default) { VaultFileStore.decodeImage(item, VIEWER_MAX_PX) })
+    /** Exports [items] into a folder picked with the system's folder picker; [onDone] gets how many made it. */
+    fun exportItemsToFolder(items: List<VaultItem>, folder: Uri, onDone: (Int) -> Unit) = viewModelScope.launch {
+        val n = withContext(Dispatchers.IO) { VaultFileStore.exportToFolder(app, items, folder) }
+        onDone(n)
     }
 
-    /** Encrypts a photo from the in-app camera into the vault. Real profile only; [onDone] gets whether it was saved. */
-    fun savePhoto(jpeg: ByteArray, onDone: (Boolean) -> Unit) = viewModelScope.launch {
-        val saved = currentProfile() == Profile.REAL &&
-            withContext(Dispatchers.IO) { VaultFileStore.addPhoto(app, jpeg) } > 0
-        onDone(saved)
+    // --- notes in the vault ---
+
+    // The opening of each note for its grid tile, decrypted into memory and dropped on lock like the thumbnails.
+    // Keyed by the encrypted file, which changes whenever the note is saved.
+    private val notePreviews = LruCache<String, String>(200)
+
+    suspend fun notePreview(item: VaultItem): String? {
+        notePreviews.get(item.encPath)?.let { return it }
+        val text = withContext(vaultWork) { VaultFileStore.readNote(item) } ?: return null
+        return text.take(NOTE_PREVIEW_CHARS).also { notePreviews.put(item.encPath, it) }
     }
+
+    fun cachedNotePreview(item: VaultItem): String? = notePreviews.get(item.encPath)
+
+    suspend fun readNote(item: VaultItem): String? = withContext(vaultWork) { VaultFileStore.readNote(item) }
+
+    /** Saves a note: a new one when [item] is null. Empty new notes aren't kept. [onDone] gets whether it was saved. */
+    fun saveNote(item: VaultItem?, text: String, onDone: (Boolean) -> Unit = {}) = viewModelScope.launch {
+        if (currentProfile() != Profile.REAL) return@launch onDone(false)
+        val ok = withContext(Dispatchers.IO) {
+            when {
+                item == null && text.isBlank() -> true
+                item == null -> VaultFileStore.addNote(app, text) > 0
+                else -> VaultFileStore.updateNote(app, item, text) != null
+            }
+        }
+        onDone(ok)
+    }
+
+    // Decrypted thumbnails for the vault grid, in memory only (up to an eighth of the app's memory). Emptied when the
+    // app locks, so nothing decrypted outlives the unlocked session.
+    private val thumbs = object : LruCache<Long, Bitmap>((Runtime.getRuntime().maxMemory() / 1024 / 8).toInt()) {
+        override fun sizeOf(key: Long, value: Bitmap) = value.byteCount / 1024
+    }
+
+    // Decrypting is CPU and disk work; a couple at a time keeps a fast scroll from queueing dozens at once.
+    private val vaultWork = Dispatchers.IO.limitedParallelism(2)
+
+    /** The grid thumbnail for an image item (made and saved, encrypted, the first time); null if it has none. */
+    suspend fun thumbnail(item: VaultItem): Bitmap? {
+        thumbs.get(item.id)?.let { return it }
+        val bitmap = withContext(vaultWork) { VaultFileStore.loadThumb(item) } ?: return null
+        thumbs.put(item.id, bitmap)
+        return bitmap
+    }
+
+    /** A cached thumbnail, without decrypting anything: for drawing straight away while the full image loads. */
+    fun cachedThumbnail(item: VaultItem): Bitmap? = thumbs.get(item.id)
+
+    /** The full image for the viewer, decrypted into memory. */
+    suspend fun fullImage(item: VaultItem): Bitmap? =
+        withContext(vaultWork) { VaultFileStore.decodeImage(item, VIEWER_MAX_PX) }
 
     fun exportItem(item: VaultItem, dest: Uri, onDone: (Boolean) -> Unit) = viewModelScope.launch {
         val ok = withContext(Dispatchers.IO) { VaultFileStore.exportTo(app, item, dest) }

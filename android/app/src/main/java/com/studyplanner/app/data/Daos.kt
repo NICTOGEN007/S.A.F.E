@@ -78,6 +78,9 @@ interface VaultDao {
     @Insert
     suspend fun insert(item: VaultItem): Long
 
+    @Update
+    suspend fun update(item: VaultItem)
+
     @Delete
     suspend fun delete(item: VaultItem)
 }

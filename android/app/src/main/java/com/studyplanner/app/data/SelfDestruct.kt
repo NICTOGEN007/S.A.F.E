@@ -3,6 +3,7 @@ package com.studyplanner.app.data
 import android.app.ActivityManager
 import android.app.NotificationManager
 import android.content.Context
+import com.studyplanner.app.focus.FocusEngine
 import android.content.Intent
 import androidx.work.WorkManager
 import com.studyplanner.app.crypto.Vault
@@ -66,6 +67,12 @@ object SelfDestruct {
 
     /** Ends the process and has Android clear whatever is left (preferences, work queue, stray files). */
     fun closeApp(context: Context) {
+        // Android won't clear a device owner's data, so with the focus lock on, the app just ends. The wipe has already
+        // deleted everything that matters; the focus lock and its rules stay on purpose, so a wipe is no way out of it.
+        if (FocusEngine.isSetUp(context)) {
+            android.os.Process.killProcess(android.os.Process.myPid())
+            return
+        }
         runCatching { (context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).clearApplicationUserData() }
     }
 
@@ -84,6 +91,8 @@ object SelfDestruct {
     private fun wipeFiles(app: Context) {
         app.filesDir.listFiles()?.forEach { it.deleteRecursively() }
         app.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+        // A video being recorded on Android 10 (other phones record into memory only).
+        File(app.noBackupFilesDir, "vault_spill").deleteRecursively()
         // Room databases. WorkManager's own queue holds no user data and is in use, so it's left for [closeApp].
         app.databaseList().filterNot { it.startsWith("androidx.work") }.forEach { app.deleteDatabase(it) }
         File(app.applicationInfo.dataDir, "shared_prefs").listFiles()?.forEach { it.delete() }
