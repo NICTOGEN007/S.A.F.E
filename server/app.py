@@ -62,6 +62,7 @@ from server.assistant_tools import SEARCH_INSTRUCTIONS, SPENDING_INSTRUCTIONS, b
 from server.budget import Budget
 from server.components import BUILTIN_SEARCH, Components, build_components
 from server.devices import Device, DeviceHub
+from server.idle import IdleUnloader
 from server.memory.store import MemoryStore
 from server.providers.tts.none import NoTTS
 from server.reminders import ReminderScheduler
@@ -123,6 +124,7 @@ def create_app(
     stt_name, tts_name = components.names.get("stt", "?"), components.names.get("tts", "?")
     agent = build_agent(components, settings, memory, budget)
     hub = DeviceHub()
+    idle = IdleUnloader([stt, components.llm], settings.idle_unload_s)
     scheduler = ReminderScheduler(
         memory, hub, tts, components.notifier, check_interval_s=settings.reminder_check_interval_s,
         budget=budget, tts_name=tts_name,
@@ -130,9 +132,11 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        task = asyncio.create_task(scheduler.run()) if run_scheduler else None
+        tasks = [asyncio.create_task(scheduler.run())] if run_scheduler else []
+        if run_scheduler and idle.enabled:
+            tasks.append(asyncio.create_task(idle.run()))
         yield
-        if task:
+        for task in tasks:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
@@ -309,7 +313,8 @@ def create_app(
 
     async def run_request(device: Device, request) -> None:
         try:
-            await request
+            with idle.using():
+                await request
         except asyncio.CancelledError:
             log.info("Reply interrupted")
             raise

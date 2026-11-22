@@ -151,3 +151,9 @@ def test_settings_validation():
     with pytest.raises(ConfigError):
         make_settings(day_starts_at="4am").validate()
     make_settings(timezone="Asia/Kolkata", day_starts_at="04:00").validate()
+
+
+def test_idle_unload_minutes_comes_from_the_config(monkeypatch):
+    monkeypatch.setenv("ASSISTANT_TOKEN", TOKEN)
+    assert ServerSettings.from_config({"server": {"idle_unload_minutes": 2}}).idle_unload_s == 120
+    assert ServerSettings.from_config({}).idle_unload_s == 300

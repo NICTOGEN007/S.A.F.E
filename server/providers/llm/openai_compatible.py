@@ -236,3 +236,11 @@ class OllamaLLM(OpenAICompatibleLLM):
         **options,
     ) -> None:
         super().__init__(http, base_url=base_url, model=model, api_key_env=api_key_env, **options)
+        self._native = base_url.rstrip("/").removesuffix("/v1")
+
+    async def unload(self) -> None:
+        """Frees the model's GPU memory now (Ollama would otherwise wait for its own keep-alive)."""
+        response = await self._http.post(
+            f"{self._native}/api/generate", json={"model": self._model, "keep_alive": 0}, timeout=30.0,
+        )
+        response.raise_for_status()
