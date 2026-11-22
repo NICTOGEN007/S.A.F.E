@@ -7,7 +7,6 @@ import android.content.Intent
 import androidx.work.WorkManager
 import com.studyplanner.app.crypto.Vault
 import com.studyplanner.app.recording.AlarmScheduler
-import com.studyplanner.app.ai.WakeWordService
 import com.studyplanner.app.phone.ShakeService
 import com.studyplanner.app.recording.TimetableService
 import com.studyplanner.app.todo.TodoAlarms
@@ -49,7 +48,6 @@ object SelfDestruct {
 
         // Quiet everything that could write new files while they're being deleted.
         runCatching { app.stopService(Intent(app, TimetableService::class.java)) }
-        runCatching { app.stopService(Intent(app, WakeWordService::class.java)) }
         runCatching { app.stopService(Intent(app, ShakeService::class.java)) }
         runCatching { WorkManager.getInstance(app).cancelAllWork() }
         runCatching { AlarmScheduler.cancel(app) }

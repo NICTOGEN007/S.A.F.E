@@ -240,7 +240,7 @@ class ShakeService : LifecycleService(), SensorEventListener {
 
     companion object {
         private const val TAG = "ShakeService"
-        // Every notification id in the app is distinct: 1001 timetable, 1002 wake word, 1003 class-time alert,
+        // Every notification id in the app is distinct: 1001 timetable, 1002 (was the wake word), 1003 class-time alert,
         // 1004 this service, 1005 the after-restart reminder, 20000+ to-dos.
         private const val NOTIFICATION_ID = 1004
 
