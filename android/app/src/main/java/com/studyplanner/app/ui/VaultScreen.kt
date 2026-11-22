@@ -1,7 +1,6 @@
 package com.studyplanner.app.ui
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -20,12 +19,14 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -40,12 +41,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.studyplanner.app.data.VaultItem
-import java.io.File
 
 @Composable
-fun VaultScreen(vm: MainViewModel, modifier: Modifier) {
+fun VaultScreen(vm: MainViewModel, onOpenCamera: () -> Unit, modifier: Modifier) {
     val items by vm.vaultItems.collectAsStateValue()
-    var viewing by remember { mutableStateOf<File?>(null) }
+    // The image being shown, decrypted in memory only. A failed decode shows the "couldn't open" card.
+    var viewing by remember { mutableStateOf<Bitmap?>(null) }
+    var viewFailed by remember { mutableStateOf(false) }
     var pendingExport by remember { mutableStateOf<VaultItem?>(null) }
 
     val importLauncher = rememberLauncherForActivityResult(
@@ -64,11 +66,18 @@ fun VaultScreen(vm: MainViewModel, modifier: Modifier) {
         modifier = modifier,
         containerColor = Color.Transparent,
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = { importLauncher.launch(arrayOf("*/*")) },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-            ) { Icon(Icons.Default.Add, contentDescription = "Add files") }
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SmallFloatingActionButton(
+                    onClick = onOpenCamera,
+                    containerColor = Bento.Lemon,
+                    contentColor = Bento.Ink,
+                ) { Icon(Icons.Default.PhotoCamera, contentDescription = "Take a photo") }
+                FloatingActionButton(
+                    onClick = { vm.expectPickerTrip(); importLauncher.launch(arrayOf("*/*")) },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ) { Icon(Icons.Default.Add, contentDescription = "Add files") }
+            }
         },
     ) { inner ->
         LazyColumn(
@@ -80,7 +89,12 @@ fun VaultScreen(vm: MainViewModel, modifier: Modifier) {
                 ScreenTitle("Vault", "Encrypted on this phone. Images open here; other files can be exported.")
             }
             if (items.isEmpty()) {
-                item { Text("Vault is empty. Tap + to add images or files.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                item {
+                    Text(
+                        "Vault is empty. Tap + to add images or files, or the camera to take a photo straight into the vault.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             items(items, key = { it.id }) { item ->
                 GlassCard(Modifier.fillMaxWidth()) {
@@ -102,11 +116,11 @@ fun VaultScreen(vm: MainViewModel, modifier: Modifier) {
                             )
                         }
                         if (item.isImage) {
-                            IconButton(onClick = { vm.openImage(item) { f -> viewing = f } }) {
+                            IconButton(onClick = { vm.openImage(item) { b -> viewing = b; viewFailed = b == null } }) {
                                 Icon(Icons.Default.Visibility, contentDescription = "View")
                             }
                         }
-                        IconButton(onClick = { pendingExport = item; exportLauncher.launch(item.name) }) {
+                        IconButton(onClick = { pendingExport = item; vm.expectPickerTrip(); exportLauncher.launch(item.name) }) {
                             Icon(Icons.Default.Download, contentDescription = "Export")
                         }
                         IconButton(onClick = { vm.deleteVaultItem(item) }) {
@@ -118,17 +132,16 @@ fun VaultScreen(vm: MainViewModel, modifier: Modifier) {
         }
     }
 
-    viewing?.let { file ->
-        ImageViewerDialog(file) {
-            file.delete()
+    if (viewing != null || viewFailed) {
+        ImageViewerDialog(viewing) {
             viewing = null
+            viewFailed = false
         }
     }
 }
 
 @Composable
-private fun ImageViewerDialog(file: File, onDismiss: () -> Unit) {
-    val bitmap = remember(file) { decodeScaled(file.absolutePath, 2048) }
+private fun ImageViewerDialog(bitmap: Bitmap?, onDismiss: () -> Unit) {
     Dialog(onDismissRequest = onDismiss) {
         GlassCard {
             if (bitmap != null) {
@@ -138,13 +151,4 @@ private fun ImageViewerDialog(file: File, onDismiss: () -> Unit) {
             }
         }
     }
-}
-
-private fun decodeScaled(path: String, maxDim: Int): Bitmap? {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeFile(path, bounds)
-    var sample = 1
-    val largest = maxOf(bounds.outWidth, bounds.outHeight)
-    while (largest / sample > maxDim) sample *= 2
-    return BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
 }

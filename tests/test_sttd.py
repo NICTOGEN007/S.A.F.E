@@ -222,3 +222,14 @@ def test_standalone_builds_sttd_from_the_stt_sttd_options_once(sst, whisper, mon
     assert (engine.device, engine.model_name) == ("cpu", "base.en")
     whisper.segments = [seg(" hello secure")]
     assert engine.transcribe_audio(np.zeros(16000, dtype=np.float32)) == "hello S.E.C.U.R.E"
+
+
+async def test_unload_frees_the_model_and_the_next_recording_loads_it_again(whisper):
+    stt = SttdSTT(device="cpu")
+    assert len(whisper.loads) == 1
+    stt.unload()
+    stt.unload()  # twice is harmless
+    assert stt._model is None
+    assert await stt.transcribe(wav()) == "what time is it"
+    assert len(whisper.loads) == 2
+    assert whisper.loads[1][0] == stt.model_name

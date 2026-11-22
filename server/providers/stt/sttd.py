@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import ctypes
+import gc
 import glob
 import importlib.util
 import io
@@ -187,6 +188,15 @@ class SttdSTT:
                 return self._load(self._cpu_model, "cpu")
             raise
 
+    def unload(self) -> None:
+        """Frees the model's memory (GPU or RAM). The next recording loads it again."""
+        with self._lock:
+            if self._model is None:
+                return
+            self._model = None
+            gc.collect()  # CTranslate2 releases the GPU memory when the model object goes
+        log.info("Speech-to-text model unloaded")
+
     def _warm_up(self, model: Any) -> None:
         """Run once on noise so the first real question doesn't pay for GPU setup."""
         import numpy as np
@@ -208,6 +218,9 @@ class SttdSTT:
         seconds = len(audio) / SAMPLE_RATE
         started = time.monotonic()
         with self._lock:
+            if self._model is None:  # unloaded while idle
+                log.info("Loading speech-to-text again (%s on %s)", self.model_name, self.device)
+                self._model = self._load(self.model_name, self.device)
             segments, _ = self._model.transcribe(
                 audio,
                 language=self._language,

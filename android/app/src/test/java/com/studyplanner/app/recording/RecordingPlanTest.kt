@@ -91,6 +91,13 @@ class RecordingPlanTest {
         assertEquals(at(28, 9), RecordingPlan.nextWake(listOf(slot(9, 17)), tuesdaySkipped, at(26, 18), utc))
     }
 
+    @Test fun the_service_only_has_something_to_wait_for_with_a_class_that_can_run() {
+        assertEquals(false, RecordingPlan.hasAnyClass(emptyList()))
+        assertEquals(false, RecordingPlan.hasAnyClass(listOf(slot(9, 10, enabled = false))))
+        assertEquals(false, RecordingPlan.hasAnyClass(listOf(slot(9, 10, days = 0)))) // no weekday ticked
+        assertEquals(true, RecordingPlan.hasAnyClass(listOf(slot(9, 10, enabled = false), slot(11, 12, id = 2))))
+    }
+
     @Test fun no_enabled_classes_means_no_wake() {
         assertNull(RecordingPlan.nextWake(listOf(slot(9, 17, enabled = false)), emptySet(), at(26, 10), utc))
         assertNull(RecordingPlan.nextWake(emptyList(), emptySet(), at(26, 10), utc))

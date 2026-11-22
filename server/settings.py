@@ -23,6 +23,8 @@ class ServerSettings:
     assistant_name: str = "S.E.C.U.R.E"
     # Speak replies sentence by sentence as they're written (Phase 4).
     stream_replies: bool = True
+    # Free the GPU after this long without a request (0 = keep the models loaded).
+    idle_unload_s: float = 300.0
     # Turns of today's conversation sent to the AI.
     history_turns: int = 20
     # Replaces the built-in voice-assistant system prompt when set.
@@ -83,6 +85,7 @@ class ServerSettings:
             timezone=server.get("timezone", "UTC"),
             max_audio_bytes=int(server.get("max_audio_bytes", 5 * 1024 * 1024)),
             stream_replies=bool(server.get("stream_replies", True)),
+            idle_unload_s=float(server.get("idle_unload_minutes", 5)) * 60,
             assistant_name=assistant.get("name", "S.E.C.U.R.E"),
             history_turns=int(assistant.get("history_turns", 20)),
             system_prompt=assistant.get("system_prompt") or None,

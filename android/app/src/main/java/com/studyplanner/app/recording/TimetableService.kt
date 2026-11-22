@@ -141,6 +141,20 @@ class TimetableService : LifecycleService() {
         }
         val dao = AppDatabase.get(ctx).scheduleDao()
         val slots = dao.enabledSlots()
+        // Armed but with no class that could ever record: nothing to wait for, so don't sit in the background.
+        // Adding a class in the app starts the service again.
+        if (!RecordingPlan.hasAnyClass(slots)) {
+            if (session?.manual == false) stopClip()
+            AlarmScheduler.cancel(ctx)
+            armedFor = 0L
+            nextWakeAt = null
+            retrySoon = false
+            if (session == null) {
+                EventLog.add(ctx, "No classes in the timetable; service not needed")
+                stopSelf()
+            }
+            return@withLock
+        }
         val skip = dao.skipDates().map { it.epochDay }.toSet()
         val now = System.currentTimeMillis()
         val active = if (now < holdUntil) null else RecordingPlan.activeAt(slots, skip, now)
@@ -304,6 +318,11 @@ class TimetableService : LifecycleService() {
 
         fun disarm(context: Context) {
             if (isRunning) context.startService(intent(context, ACTION_DISARM))
+        }
+
+        /** Asks a running service to look at the timetable again (it stops itself if there's nothing left to record). */
+        fun reconcileIfRunning(context: Context) {
+            if (isRunning) context.startService(intent(context, ACTION_RECONCILE))
         }
 
         /** Start a manual clip, or stop and save the one in progress. Call from the foreground. */

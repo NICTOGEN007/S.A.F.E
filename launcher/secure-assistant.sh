@@ -71,12 +71,24 @@ if healthy "http://$HOST:$PORT/health"; then
     say "The assistant server is already running."
 else
     say "Starting the assistant server..."
+    LOG_START=$(( $(stat -c %s "$LOG" 2>/dev/null || echo 0) + 1 ))
     "$PY" -m uvicorn server.app:create_app --factory --host "$HOST" --port "$PORT" >>"$LOG" 2>&1 &
     SERVER_PID=$!; STARTED+=("$SERVER_PID")
-    for _ in $(seq 1 120); do
+    # A first start may download a speech model (over 1 GB). The 2-minute limit
+    # doesn't apply while that runs; the wait goes on as long as the server is alive.
+    waited=0; downloading=""
+    while (( waited < 120 )) || [[ -n "$downloading" ]]; do
         kill -0 "$SERVER_PID" 2>/dev/null || { tail -n 15 "$LOG"; die "The server stopped while starting (log: $LOG)."; }
         healthy "http://$HOST:$PORT/health" && break
-        sleep 1
+        if [[ -z "$downloading" ]] && tail -c "+$LOG_START" "$LOG" 2>/dev/null | grep -q "is not downloaded yet; downloading"; then
+            downloading=1
+            say "Downloading the speech model (one time, can take several minutes)..."
+        fi
+        if [[ -n "$downloading" ]] && (( waited % 30 == 0 )); then
+            size="$(du -sh "$HOME/.cache/huggingface/hub" 2>/dev/null | cut -f1)"
+            printf '  still downloading... %s so far\n' "${size:-?}"
+        fi
+        sleep 1; waited=$((waited + 1))
     done
     healthy "http://$HOST:$PORT/health" || die "The server didn't start within 2 minutes (log: $LOG)."
 fi

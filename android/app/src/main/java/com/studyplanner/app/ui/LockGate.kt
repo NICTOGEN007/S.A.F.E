@@ -82,10 +82,12 @@ fun RootScreen(
     var signingIn by remember { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
 
-    // Re-lock whenever the app leaves the foreground, so a backgrounded app is sealed.
+    // Re-lock whenever the app leaves the foreground, so a backgrounded app is sealed. A system file picker the app
+    // opened itself gets a short grace instead (see MainViewModel.expectPickerTrip).
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-        if (recoveryToShow == null && vm.vaultState.value == VaultState.UNLOCKED) vm.lock()
+        if (recoveryToShow == null && vm.vaultState.value == VaultState.UNLOCKED) vm.onLeftApp()
     }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { vm.onReturnedToApp() }
 
     val destruct by vm.destruct.collectAsStateValue()
 

@@ -13,8 +13,8 @@ android {
         applicationId = "com.studyplanner.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 3
+        versionName = "0.2.0"
     }
 
     buildTypes {
@@ -73,6 +73,16 @@ dependencies {
     implementation(libs.coroutines.android)
     implementation(libs.okhttp)
     implementation(libs.jsoup)
+    // Only Porcupine itself: the service reads the microphone with its own AudioRecord, so the voice-processor helper
+    // (and the old androidx.fragment it drags in) isn't needed.
+    implementation(libs.porcupine.android) {
+        exclude(group = "ai.picovoice", module = "android-voice-processor")
+    }
+
+    // The in-app camera: photos are taken into memory and encrypted straight into the vault.
+    implementation(libs.camera.camera2)
+    implementation(libs.camera.lifecycle)
+    implementation(libs.camera.view)
 
     testImplementation(libs.junit)
     testImplementation(libs.json.test)

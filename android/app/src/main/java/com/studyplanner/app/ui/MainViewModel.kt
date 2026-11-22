@@ -2,13 +2,19 @@ package com.studyplanner.app.ui
 
 import android.Manifest
 import android.app.Application
+import android.graphics.Bitmap
 import android.content.pm.PackageManager
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.studyplanner.app.ai.AssistantController
+import com.studyplanner.app.ai.WakeState
+import com.studyplanner.app.ai.WakeWordConfig
+import com.studyplanner.app.ai.WakeWordConfigStore
+import com.studyplanner.app.ai.WakeWordService
 import com.studyplanner.app.ai.Pairing
 import com.studyplanner.app.ai.PairingLink
 import com.studyplanner.app.cloud.CloudBackend
@@ -28,6 +34,10 @@ import com.studyplanner.app.data.Profile
 import com.studyplanner.app.news.NewsPrefs
 import com.studyplanner.app.news.NewsRepository
 import com.studyplanner.app.news.NewsTopic
+import com.studyplanner.app.phone.PhoneControls
+import com.studyplanner.app.phone.PhoneControlsStore
+import com.studyplanner.app.phone.ShakeService
+import com.studyplanner.app.phone.ShakeState
 import com.studyplanner.app.data.Recording
 import com.studyplanner.app.data.ScheduleSlot
 import com.studyplanner.app.data.SettingsStore
@@ -35,6 +45,7 @@ import com.studyplanner.app.data.SkipDate
 import com.studyplanner.app.data.TodoTask
 import com.studyplanner.app.data.VaultItem
 import com.studyplanner.app.recording.RecorderStatus
+import com.studyplanner.app.recording.RecordingPlan
 import com.studyplanner.app.recording.RecordingFiles
 import com.studyplanner.app.recording.TimetableService
 import com.studyplanner.app.todo.TodoAlarms
@@ -69,6 +80,11 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val NEWS_STALE_MS = 60 * 60 * 1000L
+        const val VIEWER_MAX_PX = 2048
+        /** How long the app stays unlocked behind a system picker it opened. */
+        const val TRIP_GRACE_MS = 90_000L
+        /** The picker must actually open this soon after being asked for, or the grace doesn't apply. */
+        const val TRIP_START_MS = 5_000L
     }
 
     val vaultState = Vault.state
@@ -116,6 +132,42 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             activeProfile.collect { p -> if (p == Profile.REAL) assistant.activate() else assistant.deactivate() }
         }
+    }
+
+    // --- wake word (real profile only; the settings card isn't reachable from the decoy) ---
+
+    private val _wakeConfig = MutableStateFlow(WakeWordConfigStore.load(app))
+    val wakeConfig: StateFlow<WakeWordConfig> = _wakeConfig.asStateFlow()
+    val wakeState: StateFlow<WakeState> = WakeWordService.state
+
+    /** Applies [change] to the saved wake word settings and, unless [save] is false, saves them and updates the service. */
+    fun updateWakeWord(save: Boolean = true, change: (WakeWordConfig) -> WakeWordConfig) {
+        val config = change(_wakeConfig.value)
+        _wakeConfig.value = config
+        if (!save) return
+        WakeWordConfigStore.save(app, config)
+        WakeWordService.apply(app)
+    }
+
+    /** Copies a custom wake word file the person picked and switches to it. */
+    fun importWakeWord(uri: Uri): Boolean {
+        if (!WakeWordConfigStore.importCustom(app, uri)) return false
+        updateWakeWord { it.copy(customWord = true) }
+        return true
+    }
+
+    /** Makes the service match the saved settings, e.g. once the microphone permission has been granted. */
+    fun refreshWakeWord() = WakeWordService.apply(app)
+
+    // --- phone controls (More > Phone controls; they work outside the app's lock, like the wake word) ---
+
+    val phoneControls: StateFlow<PhoneControls> = PhoneControlsStore.config.also { PhoneControlsStore.load(app) }
+    val shakeState: StateFlow<ShakeState> = ShakeService.state
+
+    /** Saves [change] to the phone controls and starts or stops the shake service to match. */
+    fun updatePhoneControls(change: (PhoneControls) -> PhoneControls) {
+        PhoneControlsStore.save(app, change(phoneControls.value))
+        ShakeService.apply(app)
     }
 
     // --- vault lifecycle ---
@@ -192,9 +244,55 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun lock() {
+        tripLock?.cancel()
+        tripLock = null
+        tripExpiresAt = 0L
         _pairing.value = null
         stopPlayback()
         Vault.lock()
+    }
+
+    // --- trips out to a system picker the app opened itself ---
+    //
+    // The app locks the moment it leaves the screen, but the system file picker is a separate screen, so opening it
+    // used to lock the app: an export then had no key to decrypt with and wrote an empty file, and an import dropped
+    // you at the lock screen. A picker the app opens gets a short grace instead. It still locks if you don't come
+    // back within [TRIP_GRACE_MS], and on your return if that time has passed (e.g. the phone slept meanwhile).
+
+    private var tripRequestedAt = 0L
+    private var tripExpiresAt = 0L
+    private var tripLock: Job? = null
+
+    /** Call right before opening a system picker: the next trip out of the app doesn't lock it straight away. */
+    fun expectPickerTrip() {
+        tripRequestedAt = SystemClock.elapsedRealtime()
+    }
+
+    /** The app left the screen: lock now, or after the grace if a picker it opened is what covered it. */
+    fun onLeftApp() {
+        val now = SystemClock.elapsedRealtime()
+        val requested = tripRequestedAt
+        tripRequestedAt = 0L
+        if (requested == 0L || now - requested > TRIP_START_MS) {
+            lock()
+            return
+        }
+        tripExpiresAt = now + TRIP_GRACE_MS
+        tripLock?.cancel()
+        tripLock = viewModelScope.launch {
+            delay(TRIP_GRACE_MS)
+            lock()
+        }
+    }
+
+    /** Back on screen: end a picker trip, locking if it ran past its grace. */
+    fun onReturnedToApp() {
+        tripRequestedAt = 0L
+        val expired = tripExpiresAt != 0L && SystemClock.elapsedRealtime() > tripExpiresAt
+        tripLock?.cancel()
+        tripLock = null
+        tripExpiresAt = 0L
+        if (expired) lock()
     }
 
     // --- timetable ---
@@ -208,7 +306,9 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         val armedReal = settings(Profile.REAL).armed.first()
         val micGranted = ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
-        if (armedReal && micGranted) TimetableService.arm(app)
+        // Only run in the background when there's a class to wait for; otherwise let a running service stop itself.
+        val hasClass = RecordingPlan.hasAnyClass(db(Profile.REAL).scheduleDao().enabledSlots())
+        if (armedReal && micGranted && hasClass) TimetableService.arm(app) else TimetableService.reconcileIfRunning(app)
     }
 
     private fun resyncIfReal() {
@@ -365,9 +465,16 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         VaultFileStore.delete(app, item)
     }
 
-    fun openImage(item: VaultItem, onReady: (File?) -> Unit) = viewModelScope.launch {
-        val f = withContext(Dispatchers.IO) { VaultFileStore.decryptToCache(app, item) }
-        onReady(f)
+    /** Decrypts a vault image into memory for viewing; null if it can't be read. */
+    fun openImage(item: VaultItem, onReady: (Bitmap?) -> Unit) = viewModelScope.launch {
+        onReady(withContext(Dispatchers.Default) { VaultFileStore.decodeImage(item, VIEWER_MAX_PX) })
+    }
+
+    /** Encrypts a photo from the in-app camera into the vault. Real profile only; [onDone] gets whether it was saved. */
+    fun savePhoto(jpeg: ByteArray, onDone: (Boolean) -> Unit) = viewModelScope.launch {
+        val saved = currentProfile() == Profile.REAL &&
+            withContext(Dispatchers.IO) { VaultFileStore.addPhoto(app, jpeg) } > 0
+        onDone(saved)
     }
 
     fun exportItem(item: VaultItem, dest: Uri, onDone: (Boolean) -> Unit) = viewModelScope.launch {

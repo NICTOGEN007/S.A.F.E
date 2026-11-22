@@ -36,8 +36,10 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Newspaper
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.QuestionAnswer
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -81,7 +83,7 @@ data class PermissionState(
     val batteryUnrestricted: Boolean = true,
 )
 
-// Six tabs; the rarely-used ones (recordings, vault, settings) live under More.
+// Six tabs; the rarely-used ones (recordings, vault, phone controls, settings) live under More.
 private enum class Tab(val label: String, val icon: ImageVector) {
     Home("Home", Icons.Default.Home),
     Schedule("Schedule", Icons.Default.CalendarMonth),
@@ -91,7 +93,7 @@ private enum class Tab(val label: String, val icon: ImageVector) {
     More("More", Icons.Default.MoreHoriz),
 }
 
-private enum class MoreDest { Recordings, Vault, Settings }
+private enum class MoreDest { Recordings, Vault, Controls, Settings }
 
 @Composable
 fun AppScreen(
@@ -113,6 +115,13 @@ fun AppScreen(
     LaunchedEffect(pairing, decoy) { if (pairing != null && !decoy) tab = Tab.Ask }
     var moreDest by remember { mutableStateOf<MoreDest?>(null) }
     BackHandler(enabled = tab == Tab.More && moreDest != null) { moreDest = null }
+
+    // The vault camera takes the whole screen, bottom bar included. Its photos go only to the vault, so real profile only.
+    var cameraOpen by remember { mutableStateOf(false) }
+    if (cameraOpen && !decoy) {
+        CameraScreen(vm, onClose = { cameraOpen = false })
+        return
+    }
 
     // The keyboard needs the room while typing a question, so the bar steps aside.
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0 && tab == Tab.Ask
@@ -143,7 +152,7 @@ fun AppScreen(
             Tab.Todo -> TodoScreen(vm, content)
             Tab.News -> NewsScreen(vm, content)
             Tab.Ask -> AskScreen(vm, permissions.mic, onRequestPermissions, content)
-            Tab.More -> MoreScreen(vm, permissions.mic, moreDest, { moreDest = it }, content)
+            Tab.More -> MoreScreen(vm, permissions.mic, moreDest, { moreDest = it }, { cameraOpen = true }, content)
         }
     } }
 }
@@ -279,7 +288,7 @@ private fun HomeScreen(
                 armed -> {
                     TileLabel("Timetable")
                     Text("Timetable is on", fontSize = 30.sp, lineHeight = 34.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1).sp)
-                    TileNote("Add a class in Schedule and it will record automatically.")
+                    TileNote("Add a class in Schedule and it will record automatically. Until then nothing runs in the background.")
                 }
                 else -> {
                     TileLabel("Timetable")
@@ -411,10 +420,18 @@ private fun DecoyHomeScreen(modifier: Modifier) {
 
 /** The tab for everything you don't open every day. */
 @Composable
-private fun MoreScreen(vm: MainViewModel, micGranted: Boolean, dest: MoreDest?, onDest: (MoreDest?) -> Unit, modifier: Modifier) {
+private fun MoreScreen(
+    vm: MainViewModel,
+    micGranted: Boolean,
+    dest: MoreDest?,
+    onDest: (MoreDest?) -> Unit,
+    onOpenCamera: () -> Unit,
+    modifier: Modifier,
+) {
     if (dest == null) {
         val recordings by vm.recordings.collectAsStateValue()
         val vaultItems by vm.vaultItems.collectAsStateValue()
+        val controls by vm.phoneControls.collectAsStateValue()
         Column(
             modifier.verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -432,6 +449,24 @@ private fun MoreScreen(vm: MainViewModel, micGranted: Boolean, dest: MoreDest?, 
                     Box(Modifier.weight(1f).padding(bottom = 18.dp))
                     Text("Vault", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
                     TileNote(if (vaultItems.size == 1) "1 file" else "${vaultItems.size} files")
+                }
+            }
+            BentoTile(Modifier.fillMaxWidth(), Bento.Blue, onClick = onOpenCamera) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("Camera", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                        TileNote("Photos go straight into the vault, never the gallery")
+                    }
+                    Icon(Icons.Default.PhotoCamera, contentDescription = null)
+                }
+            }
+            BentoTile(Modifier.fillMaxWidth(), Bento.Mint, onClick = { onDest(MoreDest.Controls) }) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("Phone controls", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                        TileNote(if (controls.shakeTorch) "Shake for flashlight is on" else "Shake for flashlight")
+                    }
+                    Icon(Icons.Default.Tune, contentDescription = null)
                 }
             }
             BentoTile(Modifier.fillMaxWidth(), Bento.Lemon, onClick = { onDest(MoreDest.Settings) }) {
@@ -461,7 +496,8 @@ private fun MoreScreen(vm: MainViewModel, micGranted: Boolean, dest: MoreDest?, 
                 val inner = Modifier.fillMaxSize()
                 when (dest) {
                     MoreDest.Recordings -> RecordingsScreen(vm, micGranted, inner)
-                    MoreDest.Vault -> VaultScreen(vm, inner)
+                    MoreDest.Vault -> VaultScreen(vm, onOpenCamera, inner)
+                    MoreDest.Controls -> PhoneControlsScreen(vm, inner)
                     MoreDest.Settings -> SettingsScreen(vm, inner)
                 }
             }
@@ -499,6 +535,8 @@ private fun SettingsScreen(vm: MainViewModel, modifier: Modifier) {
         }
 
         NewsSettings(vm)
+
+        WakeWordSection(vm)
 
         CloudSection(vm)
 

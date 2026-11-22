@@ -14,4 +14,8 @@
     <string name="todo_channel_name">Task reminders</string>
     <string name="todo_channel_desc">A quiet note of which task just buzzed.</string>
     <string name="todo_public_title">Reminder</string>
+    <string name="wake_notification_title">Planner active</string>
+    <string name="wake_notification_text">Ready.</string>
+    <string name="shake_notification_title">Shake for flashlight</string>
+    <string name="shake_notification_text">Shake the phone to switch the flashlight on or off.</string>
 </resources>

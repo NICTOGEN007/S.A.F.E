@@ -36,6 +36,13 @@ object RecordingPlan {
             }
     }
 
+    /**
+     * True if the timetable has any class that can ever record: switched on and set for at least one weekday. With
+     * none, the recording service has nothing to wait for and doesn't run. Skipped dates don't count against a class,
+     * since a long holiday ends and the class comes back.
+     */
+    fun hasAnyClass(slots: List<ScheduleSlot>): Boolean = slots.any { it.enabled && it.daysMask != 0 }
+
     /** Start of the clock hour containing [now]. */
     fun hourStart(now: Long, zone: ZoneId = ZoneId.systemDefault()): Long =
         ZonedDateTime.ofInstant(Instant.ofEpochMilli(now), zone)

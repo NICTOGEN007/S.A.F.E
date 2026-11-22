@@ -52,10 +52,11 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         private const val ONE_TIME = "upload_now"
         private const val PERIODIC = "upload_periodic"
 
-        private fun constraints(context: Context): Constraints {
+        private fun constraints(context: Context, batteryNotLow: Boolean = false): Constraints {
             val allowMobile = CloudConfigStore.load(context).allowMobileData
             return Constraints.Builder()
                 .setRequiredNetworkType(if (allowMobile) NetworkType.CONNECTED else NetworkType.UNMETERED)
+                .setRequiresBatteryNotLow(batteryNotLow)
                 .build()
         }
 
@@ -68,10 +69,18 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 .enqueueUniqueWork(ONE_TIME, ExistingWorkPolicy.REPLACE, request)
         }
 
-        /** Periodic safety net so nothing stays un-uploaded. Call at app start. */
+        /**
+         * Periodic safety net so nothing stays un-uploaded. Call at app start and when the cloud settings change.
+         * With no cloud set up it is cancelled, so it doesn't wake the phone every few hours for nothing.
+         */
         fun schedulePeriodic(context: Context) {
+            if (CloudBackend.from(CloudConfigStore.load(context)) == null) {
+                WorkManager.getInstance(context).cancelUniqueWork(PERIODIC)
+                return
+            }
             val request = PeriodicWorkRequestBuilder<UploadWorker>(6, TimeUnit.HOURS)
-                .setConstraints(constraints(context))
+                // The catch-up run can wait out a low battery; a fresh recording is still sent straight away by [enqueue].
+                .setConstraints(constraints(context, batteryNotLow = true))
                 .build()
             WorkManager.getInstance(context)
                 .enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, request)

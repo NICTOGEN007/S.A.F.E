@@ -133,6 +133,20 @@ async def test_openai_compatible_llm_request_shape():
     assert seen["body"]["messages"][0] == {"role": "system", "content": "SYS"}
 
 
+async def test_ollama_unload_asks_ollama_to_free_the_model_now():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"], seen["body"] = str(request.url), json.loads(request.content)
+        return httpx.Response(200, json={"done": True})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        llm = build_llm({"llm": {"provider": "ollama", "ollama": {"model": "llama3.2"}}}, http)
+        await llm.unload()
+    assert seen["url"] == "http://127.0.0.1:11434/api/generate"
+    assert seen["body"] == {"model": "llama3.2", "keep_alive": 0}
+
+
 async def test_claude_llm_request_shape(monkeypatch):
     seen = {}
 
