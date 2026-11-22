@@ -18,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.io.File
 
 class StudyPlannerApp : Application() {
 
@@ -29,6 +30,9 @@ class StudyPlannerApp : Application() {
         if (SelfDestruct.isPending(this)) appScope.launch { SelfDestruct.execute(this@StudyPlannerApp); SelfDestruct.closeApp(this@StudyPlannerApp) }
         EventLog.logLastExit(this)
         EventLog.add(this, "App process started")
+        // The wake word was removed in 0.3.1; drop what it left behind (its encrypted settings and AccessKey).
+        File(filesDir, "wake.cfg").delete()
+        File(filesDir, "wake.ppn").delete()
         createNotificationChannels()
         CleanupWorker.schedule(this)
         UploadWorker.schedulePeriodic(this)

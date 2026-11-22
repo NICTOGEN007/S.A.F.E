@@ -80,7 +80,7 @@ class BootReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        // Not 1002: the wake word service uses that, and would replace this reminder.
+        // Ids are listed in ShakeService.
         private const val REOPEN_ID = 1005
     }
 }
