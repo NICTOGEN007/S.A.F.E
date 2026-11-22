@@ -27,6 +27,14 @@ object FileCrypto {
     private val AAD = "studyplanner-file".toByteArray()
 
     fun encrypt(plain: File, out: File, encryptor: HybridEncrypt) {
+        plain.inputStream().use { encrypt(it, out, encryptor) }
+    }
+
+    /**
+     * Encrypts everything read from [plain] into [out]. Nothing is written in the clear, so a photo held in memory or a
+     * picked file's stream goes straight to ciphertext. The caller closes [plain].
+     */
+    fun encrypt(plain: InputStream, out: File, encryptor: HybridEncrypt) {
         MasterKeys.init()
         val dekHandle = KeysetHandle.generateNew(KeyTemplates.get(STREAM_TEMPLATE))
         val dekBytes = TinkProtoKeysetFormat.serializeKeyset(dekHandle, InsecureSecretKeyAccess.get())
@@ -40,9 +48,7 @@ object FileCrypto {
                 write(wrapped)
                 flush()
             }
-            streaming.newEncryptingStream(fileOut, AAD).use { enc ->
-                plain.inputStream().use { it.copyTo(enc) }
-            }
+            streaming.newEncryptingStream(fileOut, AAD).use { enc -> plain.copyTo(enc) }
         }
     }
 

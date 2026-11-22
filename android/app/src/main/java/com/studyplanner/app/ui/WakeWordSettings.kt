@@ -111,7 +111,7 @@ fun WakeWordSection(vm: MainViewModel) {
                         }
                     }
                 }
-                OutlinedButton(onClick = { pickWord.launch(arrayOf("*/*")) }) { Text("Import .ppn") }
+                OutlinedButton(onClick = { vm.expectPickerTrip(); pickWord.launch(arrayOf("*/*")) }) { Text("Import .ppn") }
             }
 
             Text("Sensitivity: ${(config.sensitivity * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)

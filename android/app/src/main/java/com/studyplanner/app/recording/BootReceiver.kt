@@ -9,7 +9,9 @@ import androidx.core.app.NotificationManagerCompat
 import com.studyplanner.app.MainActivity
 import com.studyplanner.app.R
 import com.studyplanner.app.StudyPlannerApp
+import com.studyplanner.app.data.AppDatabase
 import com.studyplanner.app.data.SettingsStore
+import com.studyplanner.app.phone.ShakeService
 import com.studyplanner.app.todo.TodoAlarms
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,11 +46,15 @@ class BootReceiver : BroadcastReceiver() {
         if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED) return
 
         EventLog.add(app, "Phone restarted or app updated")
+        // Unlike the microphone services, this one may start straight after a boot or update.
+        ShakeService.apply(app)
         val pending = goAsync()
         CoroutineScope(Dispatchers.Default).launch {
             try {
                 TodoAlarms.rescheduleAll(app) // task alarms don't depend on the recorder being armed
                 if (!SettingsStore(app).armed.first()) return@launch
+                // No class to record: nothing to resume, so no nudge to open the app.
+                if (!RecordingPlan.hasAnyClass(AppDatabase.get(app).scheduleDao().enabledSlots())) return@launch
                 AlarmScheduler.rescheduleAll(app)
                 showReopen(app)
             } finally {
@@ -74,6 +80,7 @@ class BootReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        private const val REOPEN_ID = 1002
+        // Not 1002: the wake word service uses that, and would replace this reminder.
+        private const val REOPEN_ID = 1005
     }
 }

@@ -23,6 +23,7 @@ import com.studyplanner.app.ui.GlassTheme
 import com.studyplanner.app.ui.MainViewModel
 import com.studyplanner.app.ui.PermissionState
 import com.studyplanner.app.ai.WakeWordService
+import com.studyplanner.app.phone.ShakeService
 import com.studyplanner.app.ui.RootScreen
 
 class MainActivity : ComponentActivity() {
@@ -75,6 +76,8 @@ class MainActivity : ComponentActivity() {
         // The in-app microphone takes over while the app is on screen; the wake word listens again once it isn't.
         WakeWordService.appVisible = true
         vm.refreshWakeWord()
+        // Shake for flashlight restarts here too if Android stopped it.
+        ShakeService.apply(this)
     }
 
     override fun onStop() {

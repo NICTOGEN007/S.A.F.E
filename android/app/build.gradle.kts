@@ -79,6 +79,11 @@ dependencies {
         exclude(group = "ai.picovoice", module = "android-voice-processor")
     }
 
+    // The in-app camera: photos are taken into memory and encrypted straight into the vault.
+    implementation(libs.camera.camera2)
+    implementation(libs.camera.lifecycle)
+    implementation(libs.camera.view)
+
     testImplementation(libs.junit)
     testImplementation(libs.json.test)
 }

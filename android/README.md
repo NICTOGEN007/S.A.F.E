@@ -34,11 +34,14 @@ all built and verified. The remaining nice-to-haves are listed in the roadmap.
   files, with the keys protected by your password and the phone's secure chip.
 - A one-time **recovery code**, your backup way in if you forget the real password.
 - The app **auto-locks** whenever it leaves the foreground, plus a **Lock now**
-  button.
+  button. The one exception is the system file picker the app opens itself
+  (vault import/export): it stays unlocked behind it for up to 90 seconds so the
+  file can be saved, then locks anyway.
 
 **Vault & cloud**
 - An encrypted **vault** (section 9): import images (view them in-app) and any
-  other files (store and export only).
+  other files (store and export only), or take photos with the built-in **vault
+  camera**, which saves them only to the vault, never to the gallery.
 - Optional **cloud backup** over WebDAV (section 8): recordings are uploaded
   already-encrypted, and can be fetched back for playback if the local copy was
   cleaned up.
@@ -141,7 +144,14 @@ around that rule instead of fighting it:
 
 - When you arm the timetable, the app starts **one foreground service**
   (`TimetableService`) while the app is open. It declares the `microphone`
-  type, so it holds the right to use the mic. It then **stays running 24/7**.
+  type, so it holds the right to use the mic. It then **stays running while the
+  timetable is on and has at least one class**, even between classes, because
+  Android would not let it start again by itself when the class comes. Between
+  classes it does no work: it isn't recording, holds no wake lock and only wakes
+  the phone at a class start, end or hourly cut.
+- **With the timetable off, or no classes in it, nothing runs in the
+  background.** The service stops itself, and opening the app doesn't restart
+  it. Adding a class (with the timetable on) starts it again.
 - At each class start/end, an **exact alarm** (`AlarmScheduler` →
   `AlarmReceiver`) simply tells that already-running service to begin or stop
   recording. No new mic service is started from the background, so the rule is
@@ -339,9 +349,16 @@ you asked for.
 The **Vault** tab (real profile only) stores images and files encrypted with the
 same envelope as recordings. Tap **+** to import from the system file picker;
 imported files are encrypted immediately and the original is left where it was.
-Images can be viewed in-app (decrypted to a temp file, deleted after). Any file
-can be exported back out to a location you choose. Nothing in the vault is ever
+Images can be viewed in-app (decrypted into memory only). Any file can be
+exported back out to a location you choose. Nothing in the vault is ever
 modified in place — it's store, view and export only, as you asked.
+
+**Vault camera.** Open it from **More → Camera** or the camera button in the
+Vault. Each photo is held in memory, turned upright, and encrypted straight into
+the vault (`VaultFileStore.addPhoto`). It never goes to the gallery or shared
+storage, and no unencrypted copy is ever written to disk. Imports are also
+encrypted as they stream in, with no temporary copy. Photos are capped at about
+12 MP so that turning one upright fits in memory.
 
 ---
 

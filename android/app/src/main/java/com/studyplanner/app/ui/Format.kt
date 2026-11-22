@@ -68,8 +68,9 @@ fun whenText(millis: Long, now: Long = System.currentTimeMillis(), zone: ZoneId 
     return "$day, ${at.format(CLOCK)}"
 }
 
+/** "1 h 5 min", "45 min": to the nearest minute, and never "0 min" for something that has any length. */
 fun formatDuration(ms: Long): String {
-    val totalMin = (ms / 60_000).coerceAtLeast(0)
+    val totalMin = ((ms + 30_000) / 60_000).coerceAtLeast(0)
     val h = totalMin / 60
     val m = totalMin % 60
     return when {
