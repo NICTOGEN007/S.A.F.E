@@ -101,7 +101,7 @@ private fun ShakeTorchTile(vm: MainViewModel) {
                 TileNote("Only when a shake turned it on, so a forgotten light doesn't drain the battery. Switched on from quick settings, it stays on.")
             }
             OptionRow(
-                "With the screen off",
+                "Shake with the screen off",
                 "Keeps working while the phone is asleep. Uses more battery: the phone stays partly awake to feel the shake.",
                 checked = config.shakeScreenOff,
                 enabled = config.shakeTorch,
@@ -161,7 +161,7 @@ private fun TwistCameraTile(vm: MainViewModel) {
         }
         Column(Modifier.dimmed(!config.twistCamera).padding(top = 10.dp)) {
             OptionRow(
-                "With the screen off",
+                "Twist with the screen off",
                 "Twist to wake the phone straight into the camera. Uses more battery: the phone stays partly awake to feel it.",
                 checked = config.twistScreenOff,
                 enabled = config.twistCamera,

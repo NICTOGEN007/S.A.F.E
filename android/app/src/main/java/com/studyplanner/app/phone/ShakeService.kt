@@ -207,10 +207,13 @@ class ShakeService : LifecycleService(), SensorEventListener {
             Sensor.TYPE_PROXIMITY -> {
                 val distance = event.values[0]
                 covered = distance < event.sensor.maximumRange && distance < NEAR_CM
-                if (covered) detector?.reset()
+                if (covered && !torch.isOn) detector?.reset()
             }
             Sensor.TYPE_ACCELEROMETER -> {
-                if (covered) return
+                // The pocket guard only stops the light switching ON by accident. Switching it off is always allowed:
+                // that's harmless, and some phones' proximity sensors (Samsung's touchscreen-based one) say "covered"
+                // with the screen off, which used to leave the light stuck on.
+                if (covered && !torch.isOn) return
                 val d = detector ?: ShakeDetector(config.shakeSensitivity).also { detector = it }
                 if (d.onSample(event.timestamp, event.values[0], event.values[1], event.values[2])) onShake()
             }

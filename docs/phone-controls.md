@@ -19,8 +19,8 @@ a shake it waits 1.2 s, so one long shake switches the light only once.
 | --- | --- |
 | How hard to shake | Gentle, Normal or Firm. Gentle reacts to lighter shakes but switches on by accident more often. |
 | Turn off by itself | Never, 30 s, 1 min (default) or 5 min. Only a light a shake switched on turns itself off; one switched on from quick settings stays on. Turning it off any other way cancels the timer. The timer works with the screen off too (it holds the phone awake for just that wait). |
-| With the screen off | Off by default. When on, the phone stays partly awake (a partial wake lock) while the screen is off so it can feel the shake. This uses noticeably more battery. When off, shakes are ignored until the screen is on. |
-| Not in a pocket | On by default. Ignores shakes while the proximity sensor is covered. If shakes with the screen off never work on your phone, try switching this off: some proximity sensors misreport when the screen is off. |
+| Shake with the screen off | Off by default. When on, the phone stays partly awake (a partial wake lock) while the screen is off so it can feel the shake. This uses noticeably more battery. When off, shakes are ignored until the screen is on. |
+| Not in a pocket | On by default. While the proximity sensor is covered, a shake won't switch the light **on**. Switching it **off** always works, since that's harmless: some phones' proximity sensors (Samsung's touchscreen-based one) report "covered" while the screen is off. If shakes with the screen off never switch the light on, try switching this option off. |
 
 The service starts again by itself after a reboot or app update. If Android stops it, opening the app starts it again.
 It shows a silent notification, which Android requires for any background service. A lockdown wipe stops the service
@@ -48,7 +48,7 @@ default; if Android 14+ has taken it away, the tile says so and links to the set
 
 | Option | What it does |
 | --- | --- |
-| With the screen off | Off by default. When on, the phone stays partly awake to feel the twist with the screen off (more battery). When off, twisting works once the screen is on, including the lock screen. |
+| Twist with the screen off | Off by default. When on, the phone stays partly awake to feel the twist with the screen off (more battery). When off, twisting works once the screen is on, including the lock screen. |
 
 ## Shake to lock
 
