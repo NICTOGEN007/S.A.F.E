@@ -103,7 +103,13 @@ def fewshot_turns(gold_news, kind, rng, k=2):
 
 def get_stories(cache: Path, refresh=False):
     if cache.exists() and not refresh:
-        return [feeds.Story(**s) for s in json.loads(cache.read_text())]
+        stories = []
+        for d in json.loads(cache.read_text()):
+            body = d.pop("body", "")
+            st = feeds.Story(**d)
+            st.body = body  # type: ignore[attr-defined]  (fetch_stories adds it the same way)
+            stories.append(st)
+        return stories
     st = feeds.fetch_stories(per_feed=14)
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_text(json.dumps([s.__dict__ for s in st]))
@@ -274,20 +280,23 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     rej: Counter = Counter()
     t0 = time.time()
-    res = {}
-    if "voice" in skills:
-        res["voice"] = gen_voice(g["voice"], a.n_voice, rng, rej)
-    if "news" in skills:
-        res["news"] = gen_news(g["news"], a.n_news, rng, rej, ROOT / "data" / "qwen" / "feeds_cache.json")
-    if "notes" in skills:
-        res["notes"] = gen_notes(g["notes"], a.n_notes, rng, rej)
-    stats = {"seconds": round(time.time() - t0)}
-    for s, rows in res.items():
+    stats = {}
+
+    def save(s, rows):  # written as soon as each skill is done, so a later crash can't lose it
         rows = F.dedupe(rows)
         with (out / f"{s}.jsonl").open("w", encoding="utf-8") as f:
             for r in rows:
                 f.write(json.dumps(r, ensure_ascii=False) + "\n")
         stats[s] = len(rows)
+        print(f"[{s}] saved {len(rows)} rows", flush=True)
+
+    if "voice" in skills:
+        save("voice", gen_voice(g["voice"], a.n_voice, rng, rej))
+    if "news" in skills:
+        save("news", gen_news(g["news"], a.n_news, rng, rej, ROOT / "data" / "qwen" / "feeds_cache.json"))
+    if "notes" in skills:
+        save("notes", gen_notes(g["notes"], a.n_notes, rng, rej))
+    stats["seconds"] = round(time.time() - t0)
     stats["rejected"] = dict(rej.most_common())
     (out / "stats.json").write_text(json.dumps(stats, indent=1))
     print(json.dumps(stats, indent=1))

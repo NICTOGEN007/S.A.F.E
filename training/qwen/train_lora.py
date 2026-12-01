@@ -22,6 +22,7 @@ from common import thermal  # noqa: E402
 thermal.limit_threads(8)
 
 import torch  # noqa: E402
+from transformers.trainer_utils import get_last_checkpoint  # noqa: E402
 from datasets import Dataset  # noqa: E402
 from peft import LoraConfig  # noqa: E402
 from transformers import AutoModelForCausalLM, AutoTokenizer  # noqa: E402
@@ -69,6 +70,7 @@ def main():
     ap.add_argument("--accum", type=int, default=16)
     ap.add_argument("--max-len", type=int, default=2560)
     ap.add_argument("--max-steps", type=int, default=-1)
+    ap.add_argument("--resume", action="store_true", help="continue from the last checkpoint-N in --out (saved every 50 steps)")
     ap.add_argument("--targets", default=None, help="comma separated module names")
     ap.add_argument("--smoke", action="store_true")
     a = ap.parse_args()
@@ -96,14 +98,17 @@ def main():
         output_dir=str(out), num_train_epochs=a.epochs, max_steps=a.max_steps, per_device_train_batch_size=a.batch,
         per_device_eval_batch_size=a.batch, gradient_accumulation_steps=a.accum, learning_rate=a.lr, lr_scheduler_type="cosine",
         warmup_steps=10, logging_steps=5 if a.smoke else 10, eval_strategy="no",  # evaluated afterwards with qwen.eval (format + grounding checks)
-        save_strategy="no" if a.smoke else "epoch", save_total_limit=1, max_length=a.max_len, gradient_checkpointing=True,
+        save_strategy="no" if a.smoke else "steps", save_steps=50, save_total_limit=2, max_length=a.max_len, gradient_checkpointing=True,
         packing=False, optim="adamw_torch_fused", bf16=True, completion_only_loss=True, dataloader_num_workers=2, report_to="none",
         gradient_checkpointing_kwargs={"use_reentrant": False},
     )
     trainer = LeanSFTTrainer(model=model, args=args, train_dataset=train_ds, eval_dataset=eval_ds, processing_class=tok,
                          peft_config=peft_cfg, callbacks=[thermal.ThermalCallback("qwen-train")])
     torch.cuda.reset_peak_memory_stats()
-    trainer.train()
+    last = get_last_checkpoint(str(out)) if a.resume and out.exists() else None
+    if last:
+        print("resuming from", last)
+    trainer.train(resume_from_checkpoint=last)
     trainer.save_model(str(out))
     tok.save_pretrained(str(out))
     stats = {"peak_vram_gb": round(torch.cuda.max_memory_allocated() / 1e9, 2), "peak_reserved_gb": round(torch.cuda.max_memory_reserved() / 1e9, 2),
