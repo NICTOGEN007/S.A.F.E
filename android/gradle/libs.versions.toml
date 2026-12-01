@@ -1,7 +1,7 @@
 [versions]
 agp = "8.13.2"
-kotlin = "2.2.21"
-ksp = "2.2.21-2.0.5"
+kotlin = "2.4.21"
+ksp = "2.3.14"
 coreKtx = "1.17.0"
 activityCompose = "1.11.0"
 composeBom = "2025.10.01"
@@ -13,7 +13,7 @@ work = "2.10.5"
 biometric = "1.1.0"
 tink = "1.19.0"
 datastore = "1.1.7"
-coroutines = "1.10.2"
+coroutines = "1.11.0"
 junit = "4.13.2"
 orgjson = "20240303"
 okhttp = "4.12.0"
@@ -21,6 +21,8 @@ jsoup = "1.21.2"
 camerax = "1.6.2"
 fragment = "1.8.8"
 exifinterface = "1.4.2"
+litertlm = "0.20.0"
+sqlitejdbc = "3.46.1.3"
 
 [libraries]
 core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -56,6 +58,8 @@ jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
 camera-camera2 = { group = "androidx.camera", name = "camera-camera2", version.ref = "camerax" }
 camera-lifecycle = { group = "androidx.camera", name = "camera-lifecycle", version.ref = "camerax" }
 camera-view = { group = "androidx.camera", name = "camera-view", version.ref = "camerax" }
+litertlm = { group = "com.google.ai.edge.litertlm", name = "litertlm-android", version.ref = "litertlm" }
+sqlite-jdbc = { group = "org.xerial", name = "sqlite-jdbc", version.ref = "sqlitejdbc" }
 camera-video = { group = "androidx.camera", name = "camera-video", version.ref = "camerax" }
 
 [plugins]

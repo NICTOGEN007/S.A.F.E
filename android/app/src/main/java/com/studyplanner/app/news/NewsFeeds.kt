@@ -20,6 +20,8 @@ data class RawStory(
     val weight: Double,
     /** Hacker News points, when the feed reports them. */
     val points: Int = 0,
+    /** The feed's own short description as plain text (empty if it has none, or only repeats the headline). */
+    val snippet: String = "",
 )
 
 /**

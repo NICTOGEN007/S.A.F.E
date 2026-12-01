@@ -75,7 +75,9 @@ import androidx.core.view.WindowCompat
 import com.studyplanner.app.ai.AssistantClient
 import com.studyplanner.app.ai.Link
 import com.studyplanner.app.ai.Phase
+import com.studyplanner.app.ai.local.ParsedReminder
 import com.studyplanner.app.data.ChatMessage
+import com.studyplanner.app.data.TodoTask
 import kotlinx.coroutines.delay
 
 // The desktop app's palette (ui/qml/Main.qml), so the Ask tab looks the same on the phone.
@@ -152,11 +154,15 @@ fun AskScreen(vm: MainViewModel, micAllowed: Boolean, onRequestMic: () -> Unit, 
     val ui by vm.assistant.ui.collectAsStateValue()
     val messages by vm.chat.collectAsStateValue()
     var showServer by remember { mutableStateOf(false) }
+    var editReminder by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
     val focus = LocalFocusManager.current
 
-    val rows = messages.size + (if (ui.streaming.isNotEmpty()) 1 else 0)
+    // Offline, with the on-phone model on: typing works even when no server has been set up, and answers come from the phone.
+    val onPhone = ui.localAsk && ui.link != Link.Connected
+    val canAsk = ui.config.isSet || ui.localAsk
+    val rows = messages.size + (if (ui.streaming.isNotEmpty()) 1 else 0) + (if (ui.pendingReminder != null) 1 else 0)
     LaunchedEffect(rows, ui.streaming.length / 40) {
         if (rows > 0) listState.animateScrollToItem(rows - 1)
     }
@@ -169,7 +175,7 @@ fun AskScreen(vm: MainViewModel, micAllowed: Boolean, onRequestMic: () -> Unit, 
 
     val failed = ui.link as? Link.Failed
     val mode = when {
-        failed != null && ui.config.isSet -> OrbMode.Error
+        failed != null && ui.config.isSet && !ui.localAsk -> OrbMode.Error
         ui.phase == Phase.Listening -> OrbMode.Listening
         ui.phase == Phase.Thinking -> OrbMode.Thinking
         ui.phase == Phase.Speaking -> OrbMode.Speaking
@@ -200,7 +206,11 @@ fun AskScreen(vm: MainViewModel, micAllowed: Boolean, onRequestMic: () -> Unit, 
             IconButton(onClick = { showServer = true }) { Icon(Icons.Default.Settings, contentDescription = "Server settings", tint = Ink) }
         }
 
-        if (failed != null && ui.config.isSet) {
+        if (failed != null && ui.config.isSet && ui.localAsk) {
+            Banner("Your PC can't be reached, so answers come from the model on this phone.", isError = false) {
+                IconButton(onClick = { vm.assistant.retry() }) { Icon(Icons.Default.Refresh, contentDescription = "Try your PC again", tint = Ink) }
+            }
+        } else if (failed != null && ui.config.isSet) {
             Banner(failed.reason, isError = true) {
                 IconButton(onClick = { vm.assistant.retry() }) { Icon(Icons.Default.Refresh, contentDescription = "Try again", tint = Ink) }
             }
@@ -219,7 +229,7 @@ fun AskScreen(vm: MainViewModel, micAllowed: Boolean, onRequestMic: () -> Unit, 
 
         TalkButton(
             label = when (ui.phase) {
-                Phase.Idle -> "Talk"
+                Phase.Idle -> if (onPhone) "Offline: type below" else "Talk"
                 Phase.Listening -> "Send"
                 Phase.Thinking -> "Cancel"
                 Phase.Speaking -> "Interrupt"
@@ -229,7 +239,8 @@ fun AskScreen(vm: MainViewModel, micAllowed: Boolean, onRequestMic: () -> Unit, 
                 Phase.Speaking -> Amber
                 else -> Cyan
             },
-            enabled = ui.config.isSet,
+            // Voice goes to the PC; on the phone's own model there is nothing to talk to, only to type to.
+            enabled = if (onPhone) ui.phase == Phase.Thinking || ui.phase == Phase.Speaking else ui.config.isSet,
         ) {
             focus.clearFocus() // put the keyboard away while talking
             when (ui.phase) {
@@ -246,7 +257,7 @@ fun AskScreen(vm: MainViewModel, micAllowed: Boolean, onRequestMic: () -> Unit, 
                 .background(Panel),
         ) {
             when {
-                !ui.config.isSet -> Column(
+                !canAsk -> Column(
                     Modifier.align(Alignment.Center).padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -257,8 +268,9 @@ fun AskScreen(vm: MainViewModel, micAllowed: Boolean, onRequestMic: () -> Unit, 
                     )
                     Button(onClick = { showServer = true }) { Text("Set up server") }
                 }
-                messages.isEmpty() && ui.streaming.isEmpty() -> Text(
-                    "Tap Talk and say something, or type below.",
+                messages.isEmpty() && ui.streaming.isEmpty() && ui.pendingReminder == null -> Text(
+                    if (onPhone) "Your PC isn't connected. Type a question and the model on this phone will answer."
+                    else "Tap Talk and say something, or type below.",
                     Modifier.align(Alignment.Center).padding(16.dp),
                     color = Dim, fontSize = 14.sp, textAlign = TextAlign.Center,
                 )
@@ -268,8 +280,13 @@ fun AskScreen(vm: MainViewModel, micAllowed: Boolean, onRequestMic: () -> Unit, 
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(messages, key = { it.id }) { Bubble(it.fromUser, it.text) }
-                    if (ui.streaming.isNotEmpty()) item(key = "streaming") { Bubble(false, ui.streaming + " …") }
+                    items(messages, key = { it.id }) { Bubble(it.fromUser, it.text, it.onDevice) }
+                    if (ui.streaming.isNotEmpty()) item(key = "streaming") { Bubble(false, ui.streaming + " …", onDevice = onPhone) }
+                    ui.pendingReminder?.let { r ->
+                        item(key = "reminder") {
+                            ReminderCard(r, onAdd = { vm.addPendingReminder() }, onEdit = { editReminder = true }, onDismiss = { vm.assistant.dismissReminder() })
+                        }
+                    }
                 }
             }
         }
@@ -280,13 +297,13 @@ fun AskScreen(vm: MainViewModel, micAllowed: Boolean, onRequestMic: () -> Unit, 
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             val send = {
-                if (draft.isNotBlank() && ui.config.isSet) {
+                if (draft.isNotBlank() && canAsk) {
                     vm.assistant.sendText(draft)
                     draft = ""
                 }
             }
             TypeBox(draft, { draft = it }, onSend = send, modifier = Modifier.weight(1f))
-            SquareButton(Raised, enabled = draft.isNotBlank() && ui.config.isSet, onClick = send) {
+            SquareButton(Raised, enabled = draft.isNotBlank() && canAsk, onClick = send) {
                 Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = if (draft.isNotBlank()) Ink else Dim)
             }
             val voice = ui.config.speakReplies
@@ -301,6 +318,20 @@ fun AskScreen(vm: MainViewModel, micAllowed: Boolean, onRequestMic: () -> Unit, 
     }
 
     if (showServer) ServerDialog(vm, onDismiss = { showServer = false })
+    val toEdit = ui.pendingReminder
+    if (editReminder && toEdit != null) {
+        // The same editor as the to-do list, minus its alarm switch: a reminder made here never sets an alarm.
+        TaskEditorDialog(
+            initial = TodoTask(title = toEdit.title, minuteOfDay = toEdit.minuteOfDay, daysMask = toEdit.daysMask, dateEpochDay = toEdit.dateEpochDay, alarm = false),
+            onDismiss = { editReminder = false },
+            onSave = { t ->
+                editReminder = false
+                vm.assistant.takePendingReminder()
+                vm.addReminder(ParsedReminder(t.title.trim(), t.minuteOfDay, t.dateEpochDay, t.daysMask))
+            },
+            offerAlarm = false,
+        )
+    } else if (editReminder) editReminder = false
     PairingDialog(vm)
 }
 
@@ -372,20 +403,41 @@ private fun TalkButton(label: String, color: Color, enabled: Boolean, onClick: (
     }
 }
 
+/** [onDevice] marks an answer written by the model on this phone, so it is never mistaken for one from your PC. */
 @Composable
-private fun Bubble(mine: Boolean, text: String) {
+private fun Bubble(mine: Boolean, text: String, onDevice: Boolean = false) {
     val maxWidth = (LocalConfiguration.current.screenWidthDp * 0.74f).dp
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
-        Text(
-            text,
+        Column(
             Modifier
                 .widthIn(max = maxWidth)
                 .clip(RoundedCornerShape(12.dp))
                 .background(if (mine) Color(0xFF10303C) else Color(0xFF38210F))
                 .padding(horizontal = 14.dp, vertical = 10.dp),
-            color = if (mine) Color(0xFFD6F5FF) else Color(0xFFFFE8CC),
-            fontSize = 15.sp,
-        )
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(text, color = if (mine) Color(0xFFD6F5FF) else Color(0xFFFFE8CC), fontSize = 15.sp)
+            if (onDevice && !mine) Text("On phone", color = Amber, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp)
+        }
+    }
+}
+
+/** What a "remind me..." offline became. Nothing is saved until Add (or Save in Edit) is tapped. */
+@Composable
+private fun ReminderCard(reminder: ParsedReminder, onAdd: () -> Unit, onEdit: () -> Unit, onDismiss: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        Modifier.fillMaxWidth().clip(shape).background(Raised).border(BorderStroke(1.dp, Cyan), shape).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("REMINDER", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp)
+        Text(reminder.describe(), color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Text("Goes into your to-do list. No alarm.", color = Dim, fontSize = 13.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Button(onClick = onAdd) { Text("Add") }
+            OutlinedButton(onClick = onEdit) { Text("Edit") }
+            TextButton(onClick = onDismiss) { Text("Dismiss") }
+        }
     }
 }
 

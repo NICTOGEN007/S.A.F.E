@@ -12,6 +12,15 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.studyplanner.app.ai.AssistantController
+import com.studyplanner.app.ai.local.BriefStory
+import com.studyplanner.app.ai.local.LocalAi
+import com.studyplanner.app.ai.local.ModelSlot
+import com.studyplanner.app.ai.local.LocalAiException
+import com.studyplanner.app.ai.local.LocalAiSettings
+import com.studyplanner.app.ai.local.LocalRequest
+import com.studyplanner.app.ai.local.ParsedReminder
+import com.studyplanner.app.ai.local.Prompts
+import com.studyplanner.app.ai.local.SpeedResult
 import com.studyplanner.app.ai.Pairing
 import com.studyplanner.app.ai.PairingLink
 import com.studyplanner.app.cloud.CloudBackend
@@ -61,11 +70,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -86,6 +98,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val NEWS_STALE_MS = 60 * 60 * 1000L
+        const val KEY_BRIEF_TEXT = "brief_summary"
+        const val KEY_BRIEF_FOR = "brief_summary_for"
         const val VIEWER_MAX_PX = 2048
         const val NOTE_PREVIEW_CHARS = 240
         /** How long the app stays unlocked behind a system picker it opened. */
@@ -129,7 +143,9 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     // --- the assistant (real profile only) ---
 
-    val assistant = AssistantController(app, viewModelScope)
+    // The model on this phone. Off until switched on in Settings, and only ever used while the real profile is open.
+    val localAi = LocalAi(app, viewModelScope)
+    val assistant = AssistantController(app, viewModelScope, localAi)
     val chat: StateFlow<List<ChatMessage>> = activeProfile
         .flatMapLatest { p -> if (p == Profile.REAL) db(p).chatDao().observeAll() else flowOf(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -138,6 +154,108 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         // The line to the server, the microphone and the spoken answers exist only while the real profile is open.
         viewModelScope.launch {
             activeProfile.collect { p -> if (p == Profile.REAL) assistant.activate() else assistant.deactivate() }
+        }
+    }
+
+    // --- on-phone AI (More > Settings > On-phone AI; real profile only, and none of it exists while the switch is off) ---
+
+    /** The settings as the screens should see them: all off in the decoy, so it can never show or use the model. */
+    val aiSettings: StateFlow<LocalAiSettings> = combine(activeProfile, localAi.settings) { p, s ->
+        if (p == Profile.REAL) s else LocalAiSettings()
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, LocalAiSettings())
+
+    private fun aiFeature(on: (LocalAiSettings) -> Boolean): StateFlow<Boolean> =
+        combine(activeProfile, localAi.chatReady, localAi.settings) { p, ready, s -> p == Profile.REAL && ready && on(s) }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    /** Each is true only when the master switch, that feature's switch and an installed model are all in place. */
+    val aiBriefOn: StateFlow<Boolean> = aiFeature { it.briefSummary }
+    val aiNotesOn: StateFlow<Boolean> = aiFeature { it.notesHelper }
+
+    /** Streams an answer from the model. Only the real profile may; anything else fails at once. */
+    fun aiGenerate(request: LocalRequest): Flow<String> =
+        if (activeProfile.value == Profile.REAL) localAi.generate(request)
+        else flow { throw LocalAiException("On-phone AI isn't available here.") }
+
+    private val _aiTest = MutableStateFlow<String?>(null)
+    /** The result (or failure) of Settings > Test model; null before one has run. */
+    val aiTest: StateFlow<String?> = _aiTest.asStateFlow()
+    private var aiTestJob: Job? = null
+
+    /** Settings > Test model for one slot: the chat model's speed, or the action model's call for a sample sentence. */
+    fun testModel(slot: ModelSlot) {
+        if (aiTestJob?.isActive == true) return
+        _aiTest.value = if (slot == ModelSlot.CHAT) "Loading the chat model and writing a short answer…" else "Loading the action model and asking it for a reminder…"
+        aiTestJob = viewModelScope.launch {
+            _aiTest.value = try {
+                if (slot == ModelSlot.CHAT) {
+                    val r: SpeedResult = localAi.speedTest()
+                    "%.1f words per second on the %s (%d words in %.1f s; %.1f s until it started writing)".format(
+                        r.wordsPerSecond, if (r.gpu) "GPU" else "CPU", r.words, r.seconds, r.loadSeconds,
+                    )
+                } else {
+                    localAi.actionTest()
+                }
+            } catch (e: LocalAiException) {
+                e.message
+            }
+        }
+    }
+
+    fun clearAiTest() { _aiTest.value = null }
+
+    /** Adds a reminder worked out in the Ask chat to the to-do list. Always a plain entry: it never sets an alarm. */
+    fun addReminder(r: ParsedReminder) {
+        saveTask(TodoTask(title = r.title, minuteOfDay = r.minuteOfDay, daysMask = r.daysMask, dateEpochDay = r.dateEpochDay, alarm = false))
+        assistant.reminderSaved(r)
+    }
+
+    /** The card's Add button. */
+    fun addPendingReminder() {
+        assistant.takePendingReminder()?.let(::addReminder)
+    }
+
+    // --- the news brief's summary (generated on the phone from the day's headlines; public, so kept between runs) ---
+
+    data class BriefSummary(val text: String = "", val loading: Boolean = false, val error: String? = null)
+
+    private val _briefSummary = MutableStateFlow(BriefSummary())
+    val briefSummary: StateFlow<BriefSummary> = _briefSummary.asStateFlow()
+    private var briefJob: Job? = null
+    private var briefTriedFor = 0L
+
+    /**
+     * Shows the brief's summary for the stories as refreshed at [updatedAt]: the saved one if it was made for them,
+     * otherwise a new one written now (once per refresh, unless [force]). Does nothing while the feature is off.
+     */
+    fun loadBriefSummary(stories: List<NewsItem>, updatedAt: Long, force: Boolean = false) {
+        if (!aiBriefOn.value || stories.isEmpty() || updatedAt == 0L) return
+        val prefs = app.getSharedPreferences("news", android.content.Context.MODE_PRIVATE)
+        if (!force && prefs.getLong(KEY_BRIEF_FOR, 0L) == updatedAt) {
+            val saved = prefs.getString(KEY_BRIEF_TEXT, "").orEmpty()
+            if (saved.isNotBlank()) { _briefSummary.value = BriefSummary(saved); return }
+        }
+        if (!force && (briefTriedFor == updatedAt || briefJob?.isActive == true)) return
+        briefTriedFor = updatedAt
+        briefJob?.cancel()
+        _briefSummary.value = BriefSummary(loading = true)
+        val request = Prompts.brief(stories.map { BriefStory(it.title, it.source, it.snippet) })
+        briefJob = viewModelScope.launch {
+            val text = StringBuilder()
+            try {
+                aiGenerate(request).collect { piece ->
+                    text.append(piece)
+                    _briefSummary.value = BriefSummary(text.toString().trim(), loading = true)
+                }
+                val done = text.toString().trim()
+                if (done.isNotEmpty()) prefs.edit().putLong(KEY_BRIEF_FOR, updatedAt).putString(KEY_BRIEF_TEXT, done).apply()
+                _briefSummary.value = BriefSummary(done, error = if (done.isEmpty()) "The model didn't write a summary." else null)
+            } catch (e: LocalAiException) {
+                _briefSummary.value = BriefSummary(text.toString().trim(), error = e.message)
+            } finally {
+                // Cancelled (the app locked, or the switch went off): drop the spinner rather than leave it turning.
+                if (_briefSummary.value.loading) _briefSummary.value = BriefSummary(text.toString().trim())
+            }
         }
     }
 
@@ -242,6 +360,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private fun selfDestruct() {
         _destruct.value = Destruct()
         assistant.deactivate()
+        localAi.shutdown()
         // The app scope, not the screen's: the wipe must finish even if the screen is closed.
         StudyPlannerApp.appScope.launch { _destruct.value = Destruct(SelfDestruct.execute(app)) }
     }
@@ -296,6 +415,11 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         tripExpiresAt = 0L
         _pairing.value = null
         stopPlayback()
+        // Whatever the model was writing, and the model itself, goes with the unlocked session.
+        localAi.shutdown()
+        briefJob?.cancel()
+        aiTestJob?.cancel()
+        _aiTest.value = null
         Vault.lock()
     }
 
@@ -325,6 +449,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     /** The app left the screen: lock now, or after the grace if a picker it opened is what covered it. */
     fun onLeftApp() {
+        // The model only runs while the app is on screen, whether or not the lock follows at once.
+        localAi.shutdown()
         val now = SystemClock.elapsedRealtime()
         val requested = tripRequestedAt
         tripRequestedAt = 0L

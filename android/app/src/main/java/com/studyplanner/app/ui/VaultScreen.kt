@@ -31,6 +31,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -72,6 +74,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.studyplanner.app.ai.local.Prompts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -515,6 +518,9 @@ private fun NoteEditor(
                 }
                 if (onDelete != null) IconButton(onClick = { closed = true; onDelete() }) { Icon(Icons.Default.Delete, contentDescription = "Delete note") }
             }
+            // The note's words go to the model on this phone and nowhere else; the answer lives only in this editor.
+            val aiOn by vm.aiNotesOn.collectAsStateValue()
+            if (aiOn && original != null && !unreadable) NoteAiBar(vm, text)
             when {
                 unreadable -> Text("This note couldn't be opened.", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.error)
                 original == null -> CircularProgressIndicator(Modifier.padding(20.dp))
@@ -539,6 +545,34 @@ private fun NoteEditor(
                 }
             }
         }
+    }
+}
+
+/**
+ * Summarize / Ask about this note, shown in the note editor only when the on-phone AI and its notes helper are on. The note's
+ * text is handed to the model from memory as it stands in the editor; the answer is kept only in [AiRun], which ends with the
+ * editor (and with the lock), and nothing is stored or logged.
+ */
+@Composable
+private fun NoteAiBar(vm: MainViewModel, noteText: String) {
+    val run = rememberAiRun(vm)
+    var asking by remember { mutableStateOf(false) }
+    var question by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(onClick = { run.start(Prompts.note(noteText)) }, enabled = noteText.isNotBlank() && !run.loading) { Text("Summarize") }
+            TextButton(onClick = { asking = !asking }, enabled = noteText.isNotBlank()) { Text("Ask about this note") }
+        }
+        if (asking) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GlassField(question, { question = it }, "Your question", Modifier.weight(1f))
+                Button(
+                    onClick = { run.start(Prompts.askNote(noteText, question)); asking = false },
+                    enabled = question.isNotBlank() && noteText.isNotBlank() && !run.loading,
+                ) { Text("Ask") }
+            }
+        }
+        Box(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) { AiAnswer(run) }
     }
 }
 

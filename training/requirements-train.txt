@@ -1,0 +1,13 @@
+# train env: torch CUDA + HF training stack (Python 3.11)
+torch
+transformers>=5.0
+trl
+peft
+datasets
+accelerate
+sentencepiece
+protobuf
+huggingface_hub
+pytest
+requests
+pandas

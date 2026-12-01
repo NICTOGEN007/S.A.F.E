@@ -1,5 +1,6 @@
 package com.studyplanner.app.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
@@ -84,6 +85,7 @@ data class TodoTask(
 /**
  * One line of the Ask conversation, kept in the real profile's database only (so a wipe takes it too).
  * [fromUser] is true for what you said or typed, false for the assistant's answers and announcements.
+ * [onDevice] marks an answer written by the model on this phone rather than by your PC.
  */
 @Entity(tableName = "chat_messages")
 data class ChatMessage(
@@ -91,6 +93,7 @@ data class ChatMessage(
     val fromUser: Boolean,
     val text: String,
     val createdAt: Long,
+    @ColumnInfo(defaultValue = "0") val onDevice: Boolean = false,
 )
 
 /**
@@ -110,4 +113,6 @@ data class NewsItem(
     val coverage: Int,
     val inBrief: Boolean,
     val rank: Int,
+    /** The feed's own one-paragraph description, as plain text. Only the on-phone summary reads it. */
+    @ColumnInfo(defaultValue = "") val snippet: String = "",
 )

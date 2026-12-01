@@ -108,6 +108,10 @@ interface ChatDao {
     @Insert
     suspend fun insert(message: ChatMessage): Long
 
+    /** The newest [n] lines, oldest first: the context an on-phone answer is given. */
+    @Query("SELECT * FROM (SELECT * FROM chat_messages ORDER BY id DESC LIMIT :n) ORDER BY id")
+    suspend fun recent(n: Int): List<ChatMessage>
+
     @Query("DELETE FROM chat_messages")
     suspend fun clear()
 

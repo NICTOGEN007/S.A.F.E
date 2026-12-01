@@ -9,6 +9,7 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import javax.xml.parsers.DocumentBuilderFactory
+import org.jsoup.Jsoup
 import org.w3c.dom.Element
 import org.w3c.dom.Node
 
@@ -17,6 +18,9 @@ object RssParser {
     private val POINTS = Regex("""Points:\s*(\d+)""")
     private val TAGS = Regex("<[^>]*>")
     private val SPACES = Regex("\\s+")
+
+    /** A description longer than this is cut: the on-phone summary only needs the gist, and the table stays small. */
+    internal const val SNIPPET_MAX = 400
 
     fun parse(xml: ByteArray, feed: NewsFeed): List<RawStory> {
         // A feed has no business declaring entities; refusing them closes off entity-expansion tricks.
@@ -53,8 +57,25 @@ object RssParser {
         val whenText = text(e, "pubDate").ifEmpty { text(e, "dc:date") }.ifEmpty { text(e, "published") }.ifEmpty { text(e, "updated") }
         val at = date(whenText) ?: return null
         val points = POINTS.find(text(e, "description"))?.groupValues?.get(1)?.toIntOrNull() ?: 0
-        return RawStory(title, link, source, at, feed.topic, feed.weight, points)
+        return RawStory(title, link, source, at, feed.topic, feed.weight, points, snippet(e, title, feed))
     }
+
+    /**
+     * The feed's description or summary as plain text, kept so the on-phone model has more to go on than a headline.
+     * Markup is stripped with jsoup. Feeds whose "description" is not a description (Hacker News gives links and
+     * points, Google News a list of related headlines) give nothing, and so does one that only repeats the title.
+     */
+    internal fun snippet(e: Element, title: String, feed: NewsFeed): String {
+        if (feed.name == "Google News" || feed.name.startsWith("Hacker News")) return ""
+        val raw = text(e, "description").ifEmpty { text(e, "summary") }.ifEmpty { text(e, "content") }
+        if (raw.isEmpty()) return ""
+        val plain = plainText(raw)
+        if (plain.isEmpty() || plain.equals(title, ignoreCase = true)) return ""
+        return if (plain.length <= SNIPPET_MAX) plain else plain.take(SNIPPET_MAX).substringBeforeLast(' ') + "…"
+    }
+
+    /** HTML to text: tags gone, entities decoded, whitespace collapsed. */
+    internal fun plainText(html: String): String = Jsoup.parse(html).text().replace(SPACES, " ").trim()
 
     private fun link(e: Element): String {
         // Atom puts the address in href; RSS puts it in the element's text.

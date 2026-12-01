@@ -9,3 +9,11 @@ reply.wav
 .pytest_cache/
 # Assistant memory (personal data)
 /data/
+.kotlin/
+# On-device AI training (generated data, models, envs)
+/training/data/
+/training/out/
+/training/.venv-train/
+/training/.venv-convert/
+/training/gold/*.proposed.txt
+__pycache__/

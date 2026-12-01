@@ -196,8 +196,9 @@ fun TodoScreen(vm: MainViewModel, modifier: Modifier) {
     }
 }
 
+/** [offerAlarm] false hides the alarm switch: used for reminders made by the on-phone AI, which never set an alarm. */
 @Composable
-private fun TaskEditorDialog(initial: TodoTask?, onDismiss: () -> Unit, onSave: (TodoTask) -> Unit) {
+internal fun TaskEditorDialog(initial: TodoTask?, onDismiss: () -> Unit, onSave: (TodoTask) -> Unit, offerAlarm: Boolean = true) {
     val context = LocalContext.current
     val today = LocalDate.now()
     var title by remember { mutableStateOf(initial?.title ?: "") }
@@ -293,7 +294,7 @@ private fun TaskEditorDialog(initial: TodoTask?, onDismiss: () -> Unit, onSave: 
                     Text("Time  ${minuteToText(minute, spellOut = true)}")
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (offerAlarm) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Column(Modifier.weight(1f)) {
                         Text("Buzz at this time", fontWeight = FontWeight.Bold)
                         Text(
@@ -305,7 +306,7 @@ private fun TaskEditorDialog(initial: TodoTask?, onDismiss: () -> Unit, onSave: 
                     Switch(checked = alarm, onCheckedChange = { alarm = it })
                 }
 
-                if (passed) {
+                if (offerAlarm && passed) {
                     Text(
                         "That time has already passed, so it won't buzz.",
                         color = MaterialTheme.colorScheme.error,

@@ -38,6 +38,12 @@ are redirects) and video pages with no article. The reader then offers two butto
 
 A dropped connection shows "Couldn't load the story" with a Try again button.
 
+## Summaries on the phone
+
+With the on-phone AI switched on (Settings), the Brief starts with a "Today in brief" tile written from the day's
+headlines and the short description each feed gives with them, and the reader gets a **Summarize** button. Both are
+generated on the phone by a small Qwen3.5 model; see [on-device-ai.md](on-device-ai.md). They are off by default.
+
 ## How a story is chosen
 
 - A story reported by several outlets ranks above one reported by a single outlet.

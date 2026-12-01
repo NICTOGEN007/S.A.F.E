@@ -1,0 +1,7 @@
+# convert env: litert-torch nightly (own torch pin; Python 3.11)
+litert-torch-nightly
+ai-edge-litert
+litert-cli-nightly
+transformers
+sentencepiece
+huggingface_hub

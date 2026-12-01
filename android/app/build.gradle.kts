@@ -13,12 +13,18 @@ android {
         applicationId = "com.studyplanner.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.4.1"
+        versionCode = 8
+        versionName = "0.5.0"
     }
 
     buildTypes {
+        // LiteRT-LM ships native code for these two only. Release is a phone-only build, so it keeps arm64 and
+        // drops the ~22 MB x86_64 copy; debug keeps x86_64 so the emulator can still run the app.
+        debug {
+            ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        }
         release {
+            ndk { abiFilters += "arm64-v8a" }
             // Signed with Gradle's own debug key, the same one the installed 0.1.0 APK was signed with,
             // so it installs over it as an update. Use a private key before publishing the app anywhere.
             signingConfig = signingConfigs.getByName("debug")
@@ -75,6 +81,8 @@ dependencies {
     implementation(libs.coroutines.android)
     implementation(libs.okhttp)
     implementation(libs.jsoup)
+    // The on-phone models, Qwen3.5 and FunctionGemma (Settings > On-phone AI). Its native libraries are the bulk of the larger APK.
+    implementation(libs.litertlm)
 
     // The in-app camera: photos are taken into memory and encrypted straight into the vault.
     implementation(libs.camera.camera2)
@@ -87,4 +95,6 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.json.test)
+    // A real SQLite on the desktop JVM, so the database migration can be run against actual tables in a unit test.
+    testImplementation(libs.sqlite.jdbc)
 }

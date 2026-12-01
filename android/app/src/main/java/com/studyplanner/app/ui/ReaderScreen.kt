@@ -21,6 +21,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.foundation.layout.size
+import com.studyplanner.app.ai.local.Prompts
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,7 +61,7 @@ private sealed interface ReaderState {
  * read this way (paywalls, pages built by JavaScript) say so and offer the browser. Back returns to the list.
  */
 @Composable
-fun ReaderScreen(item: NewsItem, now: Long, onBack: () -> Unit, modifier: Modifier = Modifier) {
+fun ReaderScreen(vm: MainViewModel, item: NewsItem, now: Long, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     // Changing the key re-runs the load, which is how "Try again" works.
     var attempt by remember { mutableIntStateOf(0) }
@@ -101,7 +104,7 @@ fun ReaderScreen(item: NewsItem, now: Long, onBack: () -> Unit, modifier: Modifi
                 }
             }
             is ReaderState.Done -> when (val r = s.result) {
-                is ArticleResult.Loaded -> ArticleBody(item, r.article, now)
+                is ArticleResult.Loaded -> ArticleBody(vm, item, r.article, now)
                 ArticleResult.Unreadable -> Fallback(
                     item,
                     title = "This story can't be shown as text",
@@ -127,10 +130,13 @@ fun ReaderScreen(item: NewsItem, now: Long, onBack: () -> Unit, modifier: Modifi
 }
 
 @Composable
-private fun ArticleBody(item: NewsItem, article: Article, now: Long) {
+private fun ArticleBody(vm: MainViewModel, item: NewsItem, article: Article, now: Long) {
     val scheme = MaterialTheme.colorScheme
     // The feed's headline is what the reader tapped; the page's own title only fills in if that is missing.
     val headline = item.title.ifEmpty { article.title }
+    // Summarize shows only with the on-phone AI on and a model installed; the summary is kept in memory, for this story only.
+    val aiOn by vm.aiBriefOn.collectAsStateValue()
+    val summary = rememberAiRun(vm)
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 40.dp),
@@ -152,6 +158,18 @@ private fun ArticleBody(item: NewsItem, article: Article, now: Long) {
                     "${article.minutes} min read",
                 )
                 Text(parts.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            }
+        }
+        if (aiOn) item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TextButton(
+                    onClick = { summary.start(Prompts.article(headline, article.blocks.joinToString("\n") { it.text })) },
+                    enabled = !summary.loading,
+                ) {
+                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(if (summary.started) "  Summarize again" else "  Summarize", fontWeight = FontWeight.Bold)
+                }
+                AiAnswer(summary)
             }
         }
         items(article.blocks) { block ->

@@ -88,6 +88,7 @@ object NewsRepository {
                     coverage = r.coverage,
                     inBrief = r.story.link in brief,
                     rank = i,
+                    snippet = r.story.snippet,
                 )
             }
         }.distinctBy { it.id }

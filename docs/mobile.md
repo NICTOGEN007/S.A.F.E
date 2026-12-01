@@ -18,6 +18,9 @@ Phone (android/)                          Your PC with a GPU (server/)
                                          └──────────────────────────────┘
 ```
 
+When the PC can't be reached, the Ask tab can instead answer, and make reminders, with small models running on the phone; see
+[on-device-ai.md](on-device-ai.md).
+
 It is the same server the Raspberry Pi client uses, so the protocol
 (documented at the top of [`server/app.py`](../server/app.py)) is shared, and
 the assistant's memory, reminders and web search work from both.

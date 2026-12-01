@@ -11,8 +11,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -62,6 +65,8 @@ fun NewsScreen(vm: MainViewModel, modifier: Modifier) {
     val updatedAt by vm.newsUpdatedAt.collectAsStateValue()
     val offline by vm.newsOffline.collectAsStateValue()
     val topics by vm.newsTopics.collectAsStateValue()
+    val aiBrief by vm.aiBriefOn.collectAsStateValue()
+    val summary by vm.briefSummary.collectAsStateValue()
     val now by rememberNow()
     var picked by remember { mutableStateOf(NewsFilter.Brief) }
     // The story open in the in-app reader, by id so a refresh underneath it doesn't close it.
@@ -79,8 +84,13 @@ fun NewsScreen(vm: MainViewModel, modifier: Modifier) {
         }
     }
 
+    // The on-phone summary of the brief: written once per refresh, and only when that feature is on.
+    LaunchedEffect(aiBrief, filter, updatedAt, shown) {
+        if (aiBrief && filter == NewsFilter.Brief && reading == null) vm.loadBriefSummary(shown, updatedAt)
+    }
+
     if (reading != null) {
-        ReaderScreen(reading, now, onBack = { readingId = null }, modifier = modifier)
+        ReaderScreen(vm, reading, now, onBack = { readingId = null }, modifier = modifier)
         return
     }
 
@@ -106,6 +116,10 @@ fun NewsScreen(vm: MainViewModel, modifier: Modifier) {
                         TileNote(if (items.isEmpty()) "Check your connection, then pull down to try again." else "Showing the last stories we got. Pull down to try again.")
                     }
                 }
+            }
+
+            if (aiBrief && filter == NewsFilter.Brief && shown.isNotEmpty()) {
+                item { BriefSummaryTile(summary, onRedo = { vm.loadBriefSummary(shown, updatedAt, force = true) }) }
             }
 
             if (shown.isEmpty() && !offline) {
@@ -159,3 +173,26 @@ internal fun storyMeta(item: NewsItem, now: Long): String =
         append(item.source).append(" · ").append(agoText(item.publishedAt, now))
         if (item.coverage >= 2) append(" · ").append(item.coverage).append(" outlets")
     }
+
+/** "Today in brief": the model's few lines on the brief's stories, streamed in as they are written. */
+@Composable
+private fun BriefSummaryTile(summary: MainViewModel.BriefSummary, onRedo: () -> Unit) {
+    BentoTile(Modifier.fillMaxWidth(), Bento.Mint) {
+        TileLabel("Today in brief")
+        if (summary.text.isNotEmpty()) {
+            Text(summary.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 4.dp))
+        } else if (summary.loading) {
+            Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Bento.Ink)
+                Text("Writing it on your phone…", style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        summary.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold) }
+        if (!summary.loading) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                TileNote(if (summary.text.isNotEmpty()) "Written on this phone from the headlines" else "")
+                TextButton(onClick = onRedo) { Text(if (summary.text.isNotEmpty()) "Redo" else "Try again", color = Bento.Ink) }
+            }
+        }
+    }
+}

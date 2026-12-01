@@ -128,4 +128,75 @@ class RssParserTest {
             ).isEmpty(),
         )
     }
+
+    @Test fun descriptionIsKeptAsPlainText() {
+        val s = parse(
+            """
+            <rss><channel><item><title>Rocket reaches orbit</title><link>https://example.com/r</link>
+              <pubDate>Thu, 29 Oct 2026 08:00:00 GMT</pubDate>
+              <description><![CDATA[<p>The <b>first</b> stage landed &amp; was recovered.</p><img src="x.png"/>  <a href="https://example.com/more">Read more</a>]]></description></item></channel></rss>
+            """,
+        ).single()
+        assertEquals("The first stage landed & was recovered. Read more", s.snippet)
+    }
+
+    @Test fun escapedMarkupInDescriptionIsStrippedToo() {
+        val s = parse(
+            """
+            <rss><channel><item><title>Markets rally</title><link>https://example.com/m</link>
+              <pubDate>Thu, 29 Oct 2026 08:00:00 GMT</pubDate>
+              <description>&lt;p&gt;Shares &lt;em&gt;rose&lt;/em&gt; on Thursday.&lt;/p&gt;</description></item></channel></rss>
+            """,
+        ).single()
+        assertEquals("Shares rose on Thursday.", s.snippet)
+    }
+
+    @Test fun atomSummaryIsUsed() {
+        val s = parse(
+            """
+            <feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Chip plant opens</title>
+              <link rel="alternate" href="https://example.com/c"/><updated>2026-10-29T06:30:00Z</updated>
+              <summary type="html">&lt;p&gt;A new plant opens in Ohio.&lt;/p&gt;</summary></entry></feed>
+            """,
+        ).single()
+        assertEquals("A new plant opens in Ohio.", s.snippet)
+    }
+
+    @Test fun missingOrRepeatedDescriptionGivesNoSnippet() {
+        val none = parse(
+            """<rss><channel><item><title>A</title><link>https://example.com/a</link><pubDate>Thu, 29 Oct 2026 08:00:00 GMT</pubDate></item></channel></rss>""",
+        ).single()
+        assertEquals("", none.snippet)
+        val same = parse(
+            """<rss><channel><item><title>Same words</title><link>https://example.com/b</link><pubDate>Thu, 29 Oct 2026 08:00:00 GMT</pubDate><description>same words</description></item></channel></rss>""",
+        ).single()
+        assertEquals("", same.snippet)
+    }
+
+    @Test fun longDescriptionIsCutAtAWordWithAnEllipsis() {
+        val long = "word ".repeat(200)
+        val s = parse(
+            """<rss><channel><item><title>T</title><link>https://example.com/t</link><pubDate>Thu, 29 Oct 2026 08:00:00 GMT</pubDate><description>$long</description></item></channel></rss>""",
+        ).single()
+        assertTrue(s.snippet.length <= RssParser.SNIPPET_MAX + 1)
+        assertTrue(s.snippet.endsWith("word…"))
+    }
+
+    @Test fun feedsWhoseDescriptionIsNotADescriptionGiveNone() {
+        val hn = NewsFeed("Hacker News", "https://hnrss.org/frontpage", NewsTopic.Tech, 0.7)
+        val s = parse(
+            """<rss><channel><item><title>Show HN: A thing</title><link>https://example.com/h</link><pubDate>Thu, 29 Oct 2026 08:00:00 GMT</pubDate>
+               <description>&lt;p&gt;Article URL: https://example.com&lt;/p&gt;&lt;p&gt;Points: 321&lt;/p&gt;</description></item></channel></rss>""",
+            hn,
+        ).single()
+        assertEquals("", s.snippet)
+        assertEquals(321, s.points)
+        val gn = NewsFeed("Google News", "https://news.google.com/rss", NewsTopic.World)
+        val g = parse(
+            """<rss><channel><item><title>Headline - Outlet</title><link>https://news.google.com/x</link><pubDate>Thu, 29 Oct 2026 08:00:00 GMT</pubDate>
+               <description>&lt;ol&gt;&lt;li&gt;Headline&lt;/li&gt;&lt;/ol&gt;</description></item></channel></rss>""",
+            gn,
+        ).single()
+        assertEquals("", g.snippet)
+    }
 }

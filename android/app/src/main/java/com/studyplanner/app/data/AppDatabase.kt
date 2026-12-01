@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [Recording::class, ScheduleSlot::class, SkipDate::class, VaultItem::class, TodoTask::class, ChatMessage::class, NewsItem::class],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -54,6 +54,17 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Adds the on-phone AI columns: a feed description on each story and the "written on this phone" flag on a chat
+         * line. Plain ALTERs, so the to-dos, chat and everything else stay. The statements are in [MIGRATION_5_6_SQL]
+         * so a test can run them against a real SQLite database.
+         */
+        internal val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_5_6_SQL.forEach(db::execSQL)
+            }
+        }
+
         private val instances = mutableMapOf<String, AppDatabase>()
 
         /** The real database, used by the recorder and the real profile. */
@@ -67,7 +78,7 @@ abstract class AppDatabase : RoomDatabase() {
                         AppDatabase::class.java,
                         profile.dbName,
                     )
-                        .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                        .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                         // Pre-release: no real data to preserve across schema changes yet.
                         .fallbackToDestructiveMigration(true)
                         .build()
@@ -75,3 +86,9 @@ abstract class AppDatabase : RoomDatabase() {
             }
     }
 }
+
+/** The version 5 to 6 changes. The defaults match the entities' `defaultValue`, which is what Room checks the table against. */
+internal val MIGRATION_5_6_SQL = listOf(
+    "ALTER TABLE `news_items` ADD COLUMN `snippet` TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE `chat_messages` ADD COLUMN `onDevice` INTEGER NOT NULL DEFAULT 0",
+)

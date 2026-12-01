@@ -595,6 +595,10 @@ private fun SettingsScreen(vm: MainViewModel, modifier: Modifier) {
 
         NewsSettings(vm)
 
+        // The decoy never shows, or can switch on, the model: it is only offered in the real profile.
+        val profile by vm.activeProfile.collectAsStateValue()
+        if (profile == Profile.REAL) OnPhoneAiSettings(vm)
+
         CloudSection(vm)
 
         DiagnosticsCard()

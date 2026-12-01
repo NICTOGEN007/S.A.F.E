@@ -2,6 +2,17 @@ package com.studyplanner.app.ai
 
 import android.app.Application
 import android.content.pm.ApplicationInfo
+import com.studyplanner.app.ai.local.ActionDispatcher
+import com.studyplanner.app.ai.local.ActionOutcome
+import com.studyplanner.app.ai.local.LocalAi
+import com.studyplanner.app.ai.local.LocalAiException
+import com.studyplanner.app.ai.local.LocalSpeaker
+import com.studyplanner.app.ai.local.ModelState
+import com.studyplanner.app.ai.local.ParsedReminder
+import com.studyplanner.app.ai.local.Prompts
+import com.studyplanner.app.ai.local.ReminderJson
+import com.studyplanner.app.ai.local.ReminderParser
+import com.studyplanner.app.ai.local.Turn
 import com.studyplanner.app.data.AppDatabase
 import com.studyplanner.app.data.ChatMessage
 import com.studyplanner.app.data.Profile
@@ -13,6 +24,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -30,18 +42,24 @@ data class AssistantUi(
     val streaming: String = "",
     /** A short, plain message about something that just went wrong or didn't work out. */
     val notice: String? = null,
+    /** Questions can be answered by the model on this phone when the PC can't be reached (the on-phone AI is on). */
+    val localAsk: Boolean = false,
+    /** A reminder worked out on the phone, waiting for Add / Edit / Dismiss. Nothing is saved until one is tapped. */
+    val pendingReminder: ParsedReminder? = null,
 )
 
 /**
  * The conversation with the assistant server: connection, microphone, spoken answers and the saved chat.
  * It only ever runs for the real profile; [deactivate] drops everything the moment the app locks or wipes.
+ * When the PC can't be reached and the on-phone AI is on, questions go to the model on this phone instead.
  * All functions are called on the main thread.
  */
-class AssistantController(private val app: Application, private val scope: CoroutineScope) {
+class AssistantController(private val app: Application, private val scope: CoroutineScope, private val local: LocalAi) {
 
     private val client = AssistantClient()
     private val player = SpeechPlayer(scope)
     private val mic = MicStreamer()
+    private val speaker = LocalSpeaker(app)
 
     private val _ui = MutableStateFlow(AssistantUi())
     val ui: StateFlow<AssistantUi> = _ui.asStateFlow()
@@ -58,6 +76,10 @@ class AssistantController(private val app: Application, private val scope: Corou
     /** A question has been sent and its answer hasn't finished. */
     private var awaiting = false
 
+    /** The question being answered is going to the model on this phone, not the server. */
+    private var localActive = false
+    private var localJob: Job? = null
+
     /** After an interrupt, the leftovers of the old answer are ignored until the server confirms it stopped. */
     private var cancelling = false
 
@@ -67,7 +89,14 @@ class AssistantController(private val app: Application, private val scope: Corou
         if (active) return
         active = true
         _ui.value = AssistantUi(config = AiConfigStore.load(app))
+        speaker.onDone = {
+            _ui.update { if (it.phase == Phase.Speaking && !awaiting) it.copy(phase = Phase.Idle, level = 0f) else it }
+        }
         jobs = listOf(
+            scope.launch {
+                combine(local.ready, local.settings) { ready, s -> ready && s.offlineAsk }
+                    .collect { on -> _ui.update { it.copy(localAsk = on) } }
+            },
             scope.launch { client.messages.collect(::onMessage) },
             scope.launch { client.link.collect(::onLink) },
             scope.launch { player.speaking.collect(::onSpeaking) },
@@ -88,6 +117,11 @@ class AssistantController(private val app: Application, private val scope: Corou
         jobs = emptyList()
         player.stop()
         client.close()
+        localJob?.cancel()
+        localJob = null
+        localActive = false
+        speaker.shutdown()
+        local.shutdown()
         awaiting = false
         cancelling = false
         _ui.value = AssistantUi()
@@ -148,7 +182,8 @@ class AssistantController(private val app: Application, private val scope: Corou
 
     private fun onLink(link: Link) {
         _ui.update { it.copy(link = link) }
-        if (link != Link.Connected && (awaiting || _ui.value.phase == Phase.Listening)) {
+        // An answer being written on this phone doesn't depend on the line, so a dropped line doesn't cut it off.
+        if (link != Link.Connected && (awaiting && !localActive || _ui.value.phase == Phase.Listening)) {
             dropActivity("The connection was lost.")
         }
         reconnect?.cancel()
@@ -180,7 +215,9 @@ class AssistantController(private val app: Application, private val scope: Corou
 
     fun sendText(text: String) {
         val question = text.trim()
-        if (question.isEmpty() || !readyToAsk()) return
+        if (question.isEmpty()) return
+        if (useLocal()) return askLocal(question)
+        if (!readyToAsk()) return
         interrupt()
         scope.launch { save(fromUser = true, question) }
         beginWaiting()
@@ -192,6 +229,11 @@ class AssistantController(private val app: Application, private val scope: Corou
     fun toggleMic(micAllowed: Boolean) {
         if (_ui.value.phase == Phase.Listening) {
             mic.stop()
+            return
+        }
+        // The microphone sends your voice to the PC, so without it there is nothing to listen for.
+        if (useLocal()) {
+            _ui.update { it.copy(notice = "Your PC isn't connected, so voice is off. Type your question instead.") }
             return
         }
         if (!micAllowed) {
@@ -235,13 +277,17 @@ class AssistantController(private val app: Application, private val scope: Corou
 
     /** Stops the answer in progress (or the listening), whatever stage it's at. */
     fun interrupt() {
-        val busy = awaiting || player.speaking.value || _ui.value.phase == Phase.Listening
+        val busy = awaiting || player.speaking.value || speaker.speaking || _ui.value.phase == Phase.Listening
         if (!busy) return
         mic.stop()
         capture?.cancel()
         player.stop()
+        speaker.stop()
         persistStreaming()
-        if (awaiting && client.cancel()) cancelling = true
+        localJob?.cancel()
+        localJob = null
+        if (awaiting && !localActive && client.cancel()) cancelling = true
+        localActive = false
         awaiting = false
         _ui.update { it.copy(phase = Phase.Idle, level = 0f, streaming = "") }
         if (cancelling) scope.launch {
@@ -256,6 +302,9 @@ class AssistantController(private val app: Application, private val scope: Corou
         scope.launch { chat().clear() }
     }
 
+    /** Offline: the line to the PC isn't up, and the model on this phone has been switched on and installed. */
+    private fun useLocal() = _ui.value.localAsk && _ui.value.link != Link.Connected
+
     private fun readyToAsk(): Boolean {
         val s = _ui.value
         return when {
@@ -269,6 +318,108 @@ class AssistantController(private val app: Application, private val scope: Corou
         awaiting = true
         cancelling = false
         _ui.update { it.copy(phase = Phase.Thinking, streaming = "", notice = null) }
+    }
+
+    // --- answering on this phone (the PC can't be reached) ---
+
+    private fun askLocal(question: String) {
+        interrupt()
+        localActive = true
+        beginWaiting()
+        if (local.modelState.value == ModelState.Unloaded) {
+            _ui.update { it.copy(notice = "Loading the model on your phone. The first answer takes a moment.") }
+        }
+        localJob = scope.launch {
+            val me = coroutineContext[Job]
+            try {
+                save(fromUser = true, question)
+                if (ReminderParser.looksLikeReminder(question)) answerReminder(question) else answerQuestion(question)
+            } catch (e: LocalAiException) {
+                persistStreaming()
+                _ui.update { it.copy(phase = Phase.Idle, notice = e.message) }
+            } finally {
+                // An interrupt (or a newer question) has already taken over this state; only a job still in charge tidies it.
+                if (localJob === me) {
+                    localJob = null
+                    localActive = false
+                    awaiting = false
+                }
+            }
+        }
+    }
+
+    private suspend fun answerQuestion(question: String) {
+        val history = chat().recent(HISTORY_LINES).let { lines ->
+            // The question was only just saved, so it is the last line: it is sent on its own below.
+            if (lines.lastOrNull()?.let { it.fromUser && it.text == question } == true) lines.dropLast(1) else lines
+        }.map { Turn(it.fromUser, it.text) }
+        val text = StringBuilder()
+        local.generate(Prompts.chat(question, history)).collect { piece ->
+            text.append(piece)
+            _ui.update { it.copy(streaming = text.toString().trimStart()) }
+        }
+        val answer = text.toString().trim()
+        if (answer.isEmpty()) {
+            _ui.update { it.copy(phase = Phase.Idle, streaming = "", notice = "The model didn't write anything. Try asking again.") }
+            return
+        }
+        save(fromUser = false, answer, onDevice = true)
+        _ui.update { it.copy(streaming = "", phase = Phase.Idle) }
+        // Typed questions are answered aloud only when Voice is on, as with the server.
+        if (_ui.value.config.speakReplies) {
+            _ui.update { it.copy(phase = Phase.Speaking) }
+            speaker.speak(answer)
+        }
+    }
+
+    /**
+     * "Remind me to ...", worked out in this order, the cheapest first:
+     *  1. [ReminderParser], which is instant and exact and needs no model;
+     *  2. the action model (FunctionGemma), if one is installed: it makes a `create_reminder` call, checked before use;
+     *  3. the chat model, asked for JSON, if one is installed and nothing above could read it.
+     * The result is a card to confirm, never a saved entry, and a reminder made here is a to-do with no alarm. A call to
+     * any other function is not acted on: the person is told it can't be done yet.
+     */
+    private suspend fun answerReminder(question: String) {
+        var reminder = ReminderParser.parse(question)
+        var unsupported = false
+        if (reminder == null && local.actionReady.value) {
+            val call = local.askAction(question)
+            if (call != null) {
+                when (val outcome = ActionDispatcher.dispatch(call)) {
+                    is ActionOutcome.Reminder -> reminder = outcome.reminder
+                    is ActionOutcome.Unsupported -> unsupported = true
+                    ActionOutcome.Invalid -> Unit
+                }
+            }
+        }
+        if (reminder == null && !unsupported && local.chatReady.value) {
+            val text = StringBuilder()
+            local.generate(Prompts.reminder(question)).collect { text.append(it) }
+            reminder = ReminderJson.parse(text.toString())
+        }
+        when {
+            reminder != null -> save(fromUser = false, "Reminder ready: ${reminder.describe()}. Tap Add to put it in your to-do list. It won't sound an alarm.", onDevice = true)
+            unsupported -> save(fromUser = false, "I can't do that yet.", onDevice = true)
+            else -> save(fromUser = false, "I couldn't tell what or when. Try: remind me to call mum at 6pm tomorrow.", onDevice = true)
+        }
+        _ui.update { it.copy(phase = Phase.Idle, streaming = "", pendingReminder = reminder) }
+    }
+
+    /** Hands over the reminder waiting for a decision (to be saved) and clears the card. */
+    fun takePendingReminder(): ParsedReminder? {
+        val r = _ui.value.pendingReminder
+        _ui.update { it.copy(pendingReminder = null) }
+        return r
+    }
+
+    fun dismissReminder() {
+        _ui.update { it.copy(pendingReminder = null) }
+    }
+
+    /** The reminder was added to the to-do list: say so in the chat. */
+    fun reminderSaved(reminder: ParsedReminder) {
+        scope.launch { save(fromUser = false, "Added to your to-do list: ${reminder.describe()}. No alarm is set.", onDevice = true) }
     }
 
     // --- what the server says ---
@@ -330,14 +481,17 @@ class AssistantController(private val app: Application, private val scope: Corou
     /** Keeps the part of an answer that was already written when it was cut short. */
     private fun persistStreaming() {
         val partial = _ui.value.streaming
-        if (partial.isNotBlank()) scope.launch { save(fromUser = false, "$partial …") }
+        if (partial.isNotBlank()) {
+            val onDevice = localActive
+            scope.launch { save(fromUser = false, "$partial …", onDevice) }
+        }
         _ui.update { it.copy(streaming = "") }
     }
 
-    private suspend fun save(fromUser: Boolean, text: String) {
+    private suspend fun save(fromUser: Boolean, text: String, onDevice: Boolean = false) {
         if (text.isBlank()) return
         val dao = chat()
-        dao.insert(ChatMessage(fromUser = fromUser, text = text.trim(), createdAt = System.currentTimeMillis()))
+        dao.insert(ChatMessage(fromUser = fromUser, text = text.trim(), createdAt = System.currentTimeMillis(), onDevice = onDevice))
         dao.trim(KEEP_MESSAGES)
     }
 
@@ -346,5 +500,6 @@ class AssistantController(private val app: Application, private val scope: Corou
         const val RECONNECT_MAX_MS = 60_000L
         const val CANCEL_WAIT_MS = 3_000L
         const val KEEP_MESSAGES = 400
+        const val HISTORY_LINES = 7
     }
 }

@@ -618,6 +618,7 @@ More: [debugging.md](debugging.md), [local-llm.md](local-llm.md).
 | [GUIDE.md](GUIDE.md) | This page: everything in one place. |
 | [debugging.md](debugging.md) | Testing parts alone, timing, common errors. |
 | [local-llm.md](local-llm.md) | Running the AI model with Ollama. |
+| [on-device-ai.md](on-device-ai.md) | The small models that run on the phone itself: Qwen3.5 for chat and summaries, FunctionGemma for reminders (off by default). |
 | [providers.md](providers.md) | Swapping components, interfaces, writing your own. |
 | [memory.md](memory.md) | Facts, notes, reminders, the files. |
 | [search-and-budget.md](search-and-budget.md) | Web search providers, spending caps, prices. |

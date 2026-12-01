@@ -1,0 +1,69 @@
+# Your own real ways of asking for each action (about 30-50 lines). This becomes a TEST set for the action model: it is never
+# trained on, so it tells you how the model copes with how YOU talk.
+#
+# Write one request per line, exactly as you would say or type it. For each action write several, in different styles:
+#   - set a reminder (with a time; sometimes a day, sometimes repeating: "every monday")
+#   - save a note
+#   - open the news (with and without a topic: world, tech, science, jobs)
+#   - refresh the news
+#   - turn the flashlight on / off
+#   - lock the app
+#   - open the camera
+#   - a few things that are NOT actions ("what's 12 times 7", "tell me a joke"), label them `none`
+#
+# Then label them. Either run the helper to get proposed labels you only confirm:
+#     .venv-train/bin/python gold/propose_labels.py          (reads this file, writes gold/phrasings.proposed.txt)
+# or label by hand. A labelled line is  text <TAB> tool <TAB> {json args}   (a real tab; args may be left empty for {}).
+# Move the lines you confirmed into gold/phrasings.labeled.txt. Examples (these two lines are examples, delete them):
+#
+# remind me to call mum at 6pm tomorrow	create_reminder	{"title": "Call mum", "time": "6pm", "date": "tomorrow"}
+# torch on	turn_on_flashlight	{}
+#
+remind me to call mum at 6pm tomorrow
+torch on
+remind me to submit the lab record at 8.55pm
+remind me at half past 10 to take my medicine
+remind me every weekday at 7am to check the timetable
+remind me on 20/4 at 9am about the viva
+set a reminder for friday 5pm submit the report
+remind me in 2 hours to drink water
+remind me tomorrow morning at 6 to go for a run
+reminder: pay the hostel fees on 5th december at 11am
+don't let me forget the maths assignment, due tomorrow at 4pm
+remind me every monday and thursday at 7:30am to take vitamins
+can you remind me to call the dentist at quarter past 3 today
+set a reminder for sunday 8pm to prepare the week plan
+remind me to charge my laptop tonight at 9
+remind me every day at 10pm to read the news
+remind me at 6 in the evening to buy milk
+remind me to email Prof. Rao next wednesday at 11
+remind me to buy a gift on 2026-12-25 at 9
+remind me every weekend at 9am to clean my room
+remind me about the bus pass
+remind me to call mum
+note: physics viva is on thursday in room 204
+save a note that ravi's charger is still with me
+write down that the library closes at 8 on fridays
+make a note, buy printer ink and atta
+open the news
+show me the tech news
+open world news
+what's the latest in science
+open jobs news
+refresh the news
+update the news feed
+get me fresh headlines
+torch on
+turn on the flashlight
+switch the torch off
+flashlight off please
+lock the app
+lock s.a.f.e now
+open the camera
+take a photo
+what's 12 times 7
+tell me a joke
+thanks, that was helpful
+how are you today
+who wrote Hamlet
+what does the news tab do

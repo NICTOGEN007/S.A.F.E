@@ -1,0 +1,85 @@
+[
+  {
+    "name": "create_reminder",
+    "description": "Create a reminder (a to-do) for the user. Copy the time and day exactly as the user said them.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "What to be reminded of, short, without the time or day words. Example: Call mum"
+        },
+        "time": {
+          "type": "string",
+          "description": "Optional. The time exactly as said, e.g. 6pm, half past 10, 20.35, noon. Leave out if no time was said."
+        },
+        "date": {
+          "type": "string",
+          "description": "Optional. The day exactly as said, e.g. today, tomorrow, friday, next monday, 20/4, march 3rd. Leave out for a repeating reminder or if no day was said."
+        },
+        "repeat_days": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+          },
+          "description": "Optional. Weekdays it repeats on: every day = all seven, weekdays = mon to fri, weekends = sat and sun. Leave out for a one-time reminder."
+        }
+      },
+      "required": ["title"]
+    }
+  },
+  {
+    "name": "create_note",
+    "description": "Save a note for the user.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "The note text."
+        }
+      },
+      "required": ["text"]
+    }
+  },
+  {
+    "name": "open_news",
+    "description": "Open the news tab to show or read the news (pull up, show, read), optionally on one topic.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "topic": {
+          "type": "string",
+          "description": "Optional. One of world, tech, science, jobs.",
+          "enum": ["world", "tech", "science", "jobs"]
+        }
+      }
+    }
+  },
+  {
+    "name": "refresh_news",
+    "description": "Refresh the news: fetch new stories from the internet (refresh, reload, update, fetch).",
+    "parameters": { "type": "object", "properties": {} }
+  },
+  {
+    "name": "turn_on_flashlight",
+    "description": "Turn the phone's flashlight on.",
+    "parameters": { "type": "object", "properties": {} }
+  },
+  {
+    "name": "turn_off_flashlight",
+    "description": "Turn the phone's flashlight off.",
+    "parameters": { "type": "object", "properties": {} }
+  },
+  {
+    "name": "lock_app",
+    "description": "Lock the app now.",
+    "parameters": { "type": "object", "properties": {} }
+  },
+  {
+    "name": "open_camera",
+    "description": "Open the vault camera.",
+    "parameters": { "type": "object", "properties": {} }
+  }
+]
