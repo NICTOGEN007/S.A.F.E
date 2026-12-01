@@ -109,3 +109,7 @@ Silero VAD. When the VAD hears you start, it collects the audio; after
 `PAUSE_THRESHOLD` of silence it hands the collected audio to the speech-to-text
 engine and passes the text to your `on_command`. `preload_sst_models()` loads
 the models once at startup.
+
+## License
+
+Released under the [MIT License](LICENSE).
