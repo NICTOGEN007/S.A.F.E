@@ -1,5 +1,6 @@
 """Examples where NO function must be called: chit-chat, general questions, maths, advice, things the app cannot do,
-near misses that mention a tool's words without asking for it, and reminders with no time (the model asks for it).
+and near misses that mention a tool's words without asking for it. (A reminder with no time IS a call now: the
+app uses 9:00. So there are no "no time" negatives any more.)
 Not a tool: it has no label, only a short plain reply."""
 from __future__ import annotations
 
@@ -86,17 +87,6 @@ NEAR_MISS = expand_all([
     "{how long does|how much does} a {flashlight|torch|phone battery|camera} {battery |}{last|cost}",
     "{do you|can you} {see|hear|know|remember} {me|my voice|my notes|my face}",
 ])
-# reminder sentences with no time: the model asks for it instead of guessing
-_TASKS = ["call mum", "buy milk", "submit the report", "take vitamins", "pay the rent", "go to the gym", "revise maths", "text Ravi",
-          "feed the cat", "book tickets", "check my email", "water the plants", "send the assignment", "call the bank", "wash clothes",
-          "pick up the parcel", "renew the pass", "charge the laptop", "meet the professor", "fill the form"]
-_DAYS = ["tomorrow", "today", "on friday", "on monday", "next week", "on saturday", "tonight", "on sunday", "this weekend"]
-NO_TIME = expand_all([
-    "remind me to {T} {D}", "remind me to {T}", "set a reminder to {T} {D}", "set a reminder to {T}", "remind me {D} to {T}",
-    "reminder: {T} {D}", "please remind me to {T} {D}", "add a reminder to {T}", "remind me about {T} {D}",
-])
-
-
 def _reply(rng, pool):
     return rng.choice(pool)
 
@@ -112,18 +102,10 @@ def generate(ctx: Ctx) -> Example:
         pool, reply, kind = GENERAL, REPLY_ONLY, "general"
     elif r < 0.72:
         pool, reply, kind = UNSUPPORTED, REPLY_CANT, "unsupported"
-    elif r < 0.88:
+    else:
         pool, reply, kind = NEAR_MISS, REPLY_ONLY, "near_miss"
-    else:
-        pool, reply, kind = None, REPLY_TIME, "no_time"
-    if kind == "no_time":
-        t = pick(ctx, _TASKS)
-        text = pick(ctx, NO_TIME).replace("{T}", t).replace("{D}", rng.choice(_DAYS))
-        text = " ".join(text.split())
-        prot = [t]
-    else:
-        text = pick(ctx, pool)
-        prot = []
+    text = pick(ctx, pool)
+    prot = []
     text = wrap_flavour(text, rng, 0.2)
     text = add_noise(text, rng, prot, level=1.0)
     ex = Example("", {}, text)
