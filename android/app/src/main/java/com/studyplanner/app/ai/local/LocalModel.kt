@@ -11,6 +11,9 @@ import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.OpenApiTool
 import com.google.ai.edge.litertlm.ThinkingConfig
+import com.google.ai.edge.litertlm.SessionConfig
+import com.google.ai.edge.litertlm.Session
+import com.google.ai.edge.litertlm.InputData
 import com.google.ai.edge.litertlm.ToolCall
 import com.google.ai.edge.litertlm.tool
 import com.google.ai.edge.litertlm.SamplerConfig
@@ -58,7 +61,7 @@ data class SpeedResult(val words: Int, val seconds: Double, val loadSeconds: Dou
 class LocalModel(context: Context, private val scope: CoroutineScope) {
 
     private val app = context.applicationContext
-    private val cacheDir = File(app.cacheDir, "litertlm").path
+    private val cacheDir = File(app.cacheDir, "litertlm")
 
     private val mutex = Mutex()
     private val _state = MutableStateFlow(ModelState.Unloaded)
@@ -68,6 +71,7 @@ class LocalModel(context: Context, private val scope: CoroutineScope) {
     @Volatile private var loadedPath: String? = null
     @Volatile private var onGpu = false
     @Volatile private var conversation: Conversation? = null
+    @Volatile private var session: Session? = null
 
     /** Bumped by [shutdown]; a request that started under an older number stops at its next piece. */
     @Volatile private var epoch = 0
@@ -107,29 +111,52 @@ class LocalModel(context: Context, private val scope: CoroutineScope) {
 
     /**
      * Asks the action model in [file] to answer [request] with a function call, and returns the first call it made, or
-     * null if it made none. The engine's own FunctionGemma support reads the call; if it hands back text instead (a
-     * fine-tune it doesn't recognise as FunctionGemma) the text is read with [FunctionCallParser].
+     * null if it made none.
+     *
+     * With `assets/ai/tools.prompt.txt` (the tools as the model was trained to see them) the prompt is built here exactly
+     * as in training and run raw ([actionPrompt]); the engine's own FunctionGemma template lays the tools out
+     * differently, and the fine-tune then drops optional fields like the reminder time. Without that file (a model
+     * someone else trained) the engine's template and tool parser are used.
      */
     suspend fun callFunction(file: File, request: LocalRequest): FunctionCall? = withContext(Dispatchers.Default) {
         val started = epoch
         withEngine(ModelSlot.ACTION, file) { e ->
-            val conv = newConversation(e, ModelSlot.ACTION, request)
-            conversation = conv
-            try {
-                val text = StringBuilder()
-                val calls = ArrayList<ToolCall>()
-                conv.sendMessageAsync(request.user).collect { message ->
+            val block = trainedToolBlock
+            if (block != null) {
+                val s = e.createSession(SessionConfig(SamplerConfig(topK = 1, topP = 1.0, temperature = 0.0)))
+                session = s
+                try {
+                    val text = s.generateContent(listOf(InputData.Text(actionPrompt(request, block))))
                     if (epoch != started) throw CancellationException("The model was shut down.")
-                    text.append(message.toString())
-                    calls += message.toolCalls
+                    FunctionCallParser.parse(text)
+                } finally {
+                    session = null
+                    runCatching { s.close() }
                 }
-                calls.firstOrNull()?.let { FunctionCall(it.name, it.arguments) } ?: FunctionCallParser.parse(text.toString())
-            } finally {
-                conversation = null
-                runCatching { conv.cancelProcess() }
-                runCatching { conv.close() }
+            } else {
+                val conv = newConversation(e, ModelSlot.ACTION, request)
+                conversation = conv
+                try {
+                    val text = StringBuilder()
+                    val calls = ArrayList<ToolCall>()
+                    conv.sendMessageAsync(request.user).collect { message ->
+                        if (epoch != started) throw CancellationException("The model was shut down.")
+                        text.append(message.toString())
+                        calls += message.toolCalls
+                    }
+                    calls.firstOrNull()?.let { FunctionCall(it.name, it.arguments) } ?: FunctionCallParser.parse(text.toString())
+                } finally {
+                    conversation = null
+                    runCatching { conv.cancelProcess() }
+                    runCatching { conv.close() }
+                }
             }
         }
+    }
+
+    /** `assets/ai/tools.prompt.txt`, or null if the app has none. */
+    private val trainedToolBlock: String? by lazy {
+        runCatching { app.assets.open(TOOLS_PROMPT_ASSET).bufferedReader().use { it.readText() } }.getOrNull()?.ifBlank { null }
     }
 
     /** The Settings speed test: loads the chat model, writes a short answer and times it. */
@@ -154,6 +181,7 @@ class LocalModel(context: Context, private val scope: CoroutineScope) {
     fun shutdown() {
         epoch++
         runCatching { conversation?.cancelProcess() }
+        runCatching { session?.cancelProcess() }
         idleTimer?.cancel()
         scope.launch(Dispatchers.Default) { mutex.withLock { release() } }
     }
@@ -173,7 +201,7 @@ class LocalModel(context: Context, private val scope: CoroutineScope) {
             release()
             throw LocalAiException(TOO_BIG, e)
         } catch (e: Exception) {
-            Log.w(TAG, "Request failed: ${e.javaClass.simpleName}")
+            Log.w(TAG, "Request failed", e) // the engine's error; never contains prompts or notes
             throw LocalAiException("The on-phone model stopped with an error. Try again.", e)
         } finally {
             if (slot == ModelSlot.CHAT) {
@@ -212,6 +240,8 @@ class LocalModel(context: Context, private val scope: CoroutineScope) {
         release()
         if (!file.isFile) throw LocalAiException("The model file is missing. Download or import it in Settings.")
         _state.value = ModelState.Loading
+        // The engine refuses a cache folder that doesn't exist, and Android may empty the cache at any time.
+        cacheDir.mkdirs()
         // The GPU is much faster when the phone's driver supports it; a model or phone that refuses it still runs on the CPU.
         // The last try leaves the window size to the model, for an imported file built with a different one. The first
         // GPU start on a phone builds the GPU program cache and can take a while.
@@ -228,7 +258,7 @@ class LocalModel(context: Context, private val scope: CoroutineScope) {
                     modelPath = file.path,
                     backend = if (gpu) Backend.GPU() else Backend.CPU(),
                     maxNumTokens = window,
-                    cacheDir = cacheDir,
+                    cacheDir = cacheDir.path,
                 ),
             )
             try {
@@ -243,13 +273,15 @@ class LocalModel(context: Context, private val scope: CoroutineScope) {
                 _state.value = ModelState.Unloaded
                 throw LocalAiException(TOO_BIG, e)
             } catch (e: Exception) {
-                Log.w(TAG, "Loading on $label failed: ${e.javaClass.simpleName}")
+                Log.w(TAG, "Loading on $label failed", e)  // the engine's own error; never contains prompts or notes
                 runCatching { candidate.close() }
                 last = e
             }
         }
         _state.value = ModelState.Unloaded
-        throw LocalAiException("Couldn't load the ${slot.title.lowercase()}. It may be too big for this phone or not a valid .litertlm file.", last)
+        val why = last?.message?.lineSequence()?.firstOrNull { it.isNotBlank() }?.take(240)
+        throw LocalAiException("Couldn't load the ${slot.title.lowercase()}. It may be too big for this phone or not a valid .litertlm file." +
+            (why?.let { "\nDetails: $it" } ?: ""), last)
     }
 
     /** A new conversation for one request. Chat: thinking off. Action: the tools declared, calls handed back unexecuted. */
@@ -293,6 +325,18 @@ class LocalModel(context: Context, private val scope: CoroutineScope) {
         const val ACTION_CONTEXT_TOKENS = 1024
         private const val TAG = "LocalModel"
         private const val TOOLS_ASSET = "ai/tools.json"
+        /** The tools rendered by the training chat template: `training/functiongemma/render_decls.py`. */
+        private const val TOOLS_PROMPT_ASSET = "ai/tools.prompt.txt"
         const val TOO_BIG = "Not enough memory for this model. Close other apps and try again."
     }
 }
+
+/**
+ * The action model's prompt exactly as in training (FunctionGemma's Hugging Face chat template): the instruction, the
+ * pre-rendered tool [block], the sentence, and the model's turn opened. Checked against the training rendering by
+ * `training/tests/test_render_decls.py` and `ActionPromptTest`. The leading `<bos>` of the training text is left out:
+ * the engine adds it and refuses it in the input.
+ */
+internal fun actionPrompt(request: LocalRequest, block: String): String =
+    "<start_of_turn>developer\n" + request.system + block +
+        "<end_of_turn>\n<start_of_turn>user\n" + request.user + "<end_of_turn>\n<start_of_turn>model\n"

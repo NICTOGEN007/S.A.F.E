@@ -169,12 +169,15 @@ object Prompts {
      * The app reads the call with the engine's own parser or, failing that, [FunctionCallParser], then checks it with
      * [ReminderJson.fromFields]. Other tools in tools.json are declared so the model can learn them but nothing acts on
      * them yet ([ActionDispatcher]).
+     *
+     * The first letter is lower-cased: the action model was trained on mostly lower-case sentences, and with the
+     * keyboard's capital it drops the time from `Remind me to … at 6pm tomorrow`. Names further in keep their capitals.
      */
     fun action(text: String, now: LocalDateTime = LocalDateTime.now()): LocalRequest = LocalRequest(
         system = "Current date and time given in YYYY-MM-DDTHH:MM:SS format: ${ISO_NOW.format(now)}\n" +
             "Day of week is ${DAY_NAME.format(now)}\n" +
             "You are a model that can do function calling with the following functions",
-        user = text.trim(),
+        user = text.trim().replaceFirstChar { it.lowercase() }, // no keyboard capital first: see above
         maxTokens = 128,
     )
 }

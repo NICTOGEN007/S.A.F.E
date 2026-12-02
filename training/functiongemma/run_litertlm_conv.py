@@ -27,8 +27,9 @@ class DeclTool(litert_lm.Tool):
 model = str(next((ROOT / "out/functiongemma/litertlm").glob("*.litertlm")))
 tools = [DeclTool(t) for t in load_tools()]
 sysmsg = kt_prompts.action_system(datetime(2026, 11, 27, 16, 30, 0))
-tests = ["remind me to call mum at 6pm tomorrow", "torch on", "remind me every monday and thursday at 7:30am to take vitamins",
-         "open tech news", "tell me a joke", "lock the app", "save a note that the wifi password is on the fridge"]
+tests = ["Remind me to call mum at 6pm tomorrow", "Remind me every Monday at 7am to take vitamins", "Set a reminder for Friday at 5.30pm to submit the report",
+         "Remind me to text Ravi at 9 tonight", "Torch on", "Open tech news",
+         "remind me every Monday at 7am to take vitamins", "set a reminder for Friday at 5.30pm to submit the report", "remind me to text Ravi at 9 tonight"]
 with litert_lm.Engine(model, backend=litert_lm.Backend.CPU(thread_count=4), max_num_tokens=1024) as eng:
     for t in tests:
         with eng.create_conversation(tools=tools, automatic_tool_calling=False, system_message=sysmsg,

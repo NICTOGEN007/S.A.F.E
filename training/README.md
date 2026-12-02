@@ -85,7 +85,14 @@ still there.
 ./run_cool.sh --phase fg-eval .venv-train/bin/python -m functiongemma.eval --tag after
 # convert to .litertlm (int8). Uses the convert env and a memory cap
 ./run_cool.sh --mem 12G --phase fg-convert .venv-convert/bin/python -m functiongemma.convert
+# after ANY change to tools.json: the tool list as training renders it, which the app sends to the model as is
+.venv-train/bin/python -m functiongemma.render_decls
 ```
+
+**Why the app renders the prompt itself:** the phone engine's own FunctionGemma template lays the tools out differently
+(other key order, `type` first, blank lines). With it the fine-tune dropped the reminder time in 15% of reminders (75% exact
+vs 95% on the training layout). So the app builds the training prompt from `assets/ai/tools.prompt.txt`
+(`functiongemma.render_decls`) and runs it raw; `tests/test_render_decls.py` and the app's `ActionPromptTest` keep both in step.
 
 To try the built file on this PC with the same runtime as the app (LiteRT-LM 0.20.0, CPU), make the small `run` env once and run
 the two checks (raw prompts, and the engine's own chat template + tool parser using the app's tools.json):

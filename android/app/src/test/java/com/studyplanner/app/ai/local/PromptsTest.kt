@@ -46,6 +46,7 @@ class PromptsTest {
         val history = (1..20).map { Turn(it % 2 == 1, "line $it " + "x".repeat(2000)) }
         val req = Prompts.chat("  hello  ", history, LocalDateTime.of(2026, 11, 11, 14, 0))
         assertEquals("hello", req.user)
+        assertEquals("remind me to text Ravi at 9", Prompts.action("  Remind me to text Ravi at 9 ").user)
         assertEquals(6, req.history.size)
         assertTrue(req.history.first().text.startsWith("line 15"))
         assertTrue(req.history.all { it.text.length <= 600 })
